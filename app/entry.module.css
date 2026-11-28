@@ -1,4 +1,4 @@
-.entry { min-height:100svh; display:flex; flex-direction:column; background:#fff; color:var(--brand-ink,#143b2e); font-family:var(--font-brand-sans,'DM Sans','Segoe UI',sans-serif); font-size:16px; }
+.entry { min-height:100svh; display:flex; flex-direction:column; background:#fff; color:var(--brand-ink,#143b2e); font-family:var(--font-brand-sans,'Inter','Segoe UI',sans-serif); font-size:16px; }
 .entry * { box-sizing:border-box; }
 .entry h1,.entry h2 { font-family:inherit; color:inherit; }
 .splitEntry { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; }
@@ -24,7 +24,7 @@
 .authLayout { flex:1; width:100%; padding:42px 24px 64px; }
 .authContent { width:100%; max-width:400px; margin:0 auto; }
 .cardHeading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:30px; }
-.cardHeading h1 { min-width:0; overflow-wrap:anywhere; font-size:30px; line-height:1.25; letter-spacing:-.9px; font-weight:600; margin:0; }
+.cardHeading h1 { min-width:0; overflow-wrap:anywhere; font-size:30px; line-height:1.25; letter-spacing:var(--type-heading-tracking); font-weight:var(--type-heading-weight); margin:0; }
 .cardHeading a { flex-shrink:0; color:#246450; font-size:14px; line-height:1.5; text-decoration:underline; text-underline-offset:4px; }
 .intro { font-size:16px; line-height:1.65; color:#53675e; margin:-12px 0 28px; }
 .primary { display:flex; width:100%; align-items:center; justify-content:center; min-height:50px; padding:13px 18px; border:1px solid #143b2e; border-radius:7px; background:#143b2e; color:#fff; font:inherit; font-size:16px; font-weight:600; line-height:1.4; text-decoration:none; text-align:center; cursor:pointer; transition:background .15s,border-color .15s; }

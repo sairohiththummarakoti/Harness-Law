@@ -3,7 +3,7 @@
 @import "tw-animate-css";
 @import "../vendor/shadcn-tailwind-4.13.0.css";
 
-@font-face { font-family: 'DM Sans'; src: url('/fonts/dm-sans-latin.woff2') format('woff2'); font-style: normal; font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('/fonts/inter-latin-variable.woff2') format('woff2'); font-style: normal; font-weight: 100 900; font-display: swap; }
 @font-face { font-family: 'Instrument Serif'; src: url('/fonts/instrument-serif-italic-latin.woff2') format('woff2'); font-style: italic; font-weight: 400; font-display: swap; }
 
 :root {
@@ -17,8 +17,10 @@
   --ui-radius: 12px; --ui-control-radius: 8px; --ui-shadow: 0 2px 8px #082f2605;
   --ui-warning-bg: #fff8e9; --ui-warning-line: #e8d6ae; --ui-warning-text: #7e5b20;
   --ui-danger-bg: #fff4f1; --ui-danger-line: #e8c6bf; --ui-danger-text: #914b3e;
-  --font-brand-sans: 'DM Sans', 'Segoe UI', Arial, sans-serif;
+  --font-brand-sans: 'Inter', 'Segoe UI', Arial, sans-serif;
   --font-brand-editorial: 'Instrument Serif', Georgia, serif;
+  --type-heading-weight: 600;
+  --type-heading-tracking: -.025em;
   --background: var(--brand-paper); --foreground: var(--brand-ink); --card: #fff; --card-foreground: var(--brand-ink);
   --popover: #fff; --popover-foreground: var(--brand-ink); --primary: var(--brand-forest); --primary-foreground: #fff;
   --secondary: var(--brand-soft); --secondary-foreground: var(--brand-ink); --muted: #edf3ee; --muted-foreground: var(--brand-muted);
@@ -43,7 +45,7 @@
 }
 * { box-sizing: border-box; }
 html { min-width: 320px; scroll-behavior: smooth; }
-body { margin: 0; background: var(--background); color: var(--ink); font-family: var(--font-brand-sans); font-size: 16px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: var(--background); color: var(--ink); font-family: var(--font-brand-sans); font-size: 1rem; line-height: 1.6; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
 button, input, textarea, select { font: inherit; }
 button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 button, a { touch-action: manipulation; }
@@ -57,7 +59,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 svg { flex-shrink: 0; stroke-width: 1.7; }
 h1, h2, h3, h4, p { margin: 0; }
 h1, h2, h3, h4 { color: var(--ink); }
-h1 { font-family: var(--serif); font-weight: 400; font-size: 35px; line-height: 1.2; letter-spacing: -.95px; }
+h1 { font-family: var(--font-brand-sans); font-weight: var(--type-heading-weight); font-size: 2.1875rem; line-height: 1.2; letter-spacing: var(--type-heading-tracking); }
 h2 { font-size: 17px; font-weight: 600; letter-spacing: -.3px; line-height: 1.35; }
 h3 { font-size: 15px; font-weight: 600; line-height: 1.4; }
 small { font-size: 14px; }
@@ -137,7 +139,7 @@ small { font-size: 14px; }
 .stat-icon { position: absolute; right: 16px; top: 17px; width: 28px; height: 28px; display: grid; place-items: center; background: #f2f5ed; color: #606e64; border-radius: 6px; }
 .stat-icon svg { width: 15px; height: 15px; }
 .stat-value { font-family: var(--serif); font-size: 29px; line-height: 1.1; letter-spacing: -.5px; margin-bottom: 10px; color: #31432e; }
-.stat-value span { font-family: 'Segoe UI',Arial,sans-serif; font-size: 14px; font-weight: 400; color: #606e64; margin-left: 3px; }
+.stat-value span { font-family: var(--font-brand-sans); font-size: 14px; font-weight: 400; color: #606e64; margin-left: 3px; }
 .stat-label { font-size: 14px; color: #60705a; font-weight: 600; margin-bottom: 4px; }
 .stat-detail { color: #606e64; font-size: 14px; }
 .content-grid { display: grid; grid-template-columns: minmax(0,1fr) 278px; gap: 24px; align-items: start; }
@@ -269,7 +271,7 @@ input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--forest); c
 .claim-card textarea { min-height: 150px; margin-bottom: 12px; font-family: var(--serif); font-size: 15px; line-height: 1.9; }
 .claim-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid #edf1e5; padding-top: 15px; margin-top: 19px; flex-wrap: wrap; }
 .claim-footer small { color: #606e64; font-size: 14px; }
-.citation { display: inline-flex; align-items: center; gap: 4px; background: #eef3e5; color: #606e64; padding: 2px 5px; font-size: 14px; font-family: 'Segoe UI',Arial,sans-serif; font-weight: 500; border: 1px solid #e0e9d2; border-radius: 3px; margin-left: 4px; vertical-align: baseline; }
+.citation { display: inline-flex; align-items: center; gap: 4px; background: #eef3e5; color: #606e64; padding: 2px 5px; font-size: 14px; font-family: var(--font-brand-sans); font-weight: 500; border: 1px solid #e0e9d2; border-radius: 3px; margin-left: 4px; vertical-align: baseline; }
 .citation:hover { background: #ddeacb; border-color: #b6ca9e; }
 .citation svg { width: 10px; height: 10px; }
 .review-controls { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 15px; }

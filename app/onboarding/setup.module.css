@@ -24,7 +24,7 @@
 .sectionLabel { color: var(--brand-muted); font-size: 12px; letter-spacing: 1.2px; font-weight: 600; text-transform: uppercase; }
 .savedLabel { display: inline-flex; align-items: center; gap: 5px; color: var(--brand-muted); font-size: 12px; }
 .stepHeading { margin-bottom: 26px; }
-.stepHeading h1 { font-size: clamp(28px, 2.15vw, 39px); font-weight: 550; line-height: 1.16; letter-spacing: -1.1px; margin: 0; outline: none; overflow-wrap: anywhere; }
+.stepHeading h1 { font-size: clamp(28px, 2.15vw, 39px); font-weight: var(--type-heading-weight); line-height: 1.2; letter-spacing: var(--type-heading-tracking); margin: 0; outline: none; overflow-wrap: anywhere; }
 .setup .stepHeading h1[tabindex="-1"]:focus { outline: none; }
 .stepHeading p { font-size: 16px; line-height: 1.65; color: var(--brand-muted); margin: 13px 0 0; max-width: 530px; }
 .documentImport { margin: 0 0 25px; border: 1px solid var(--ui-line); border-radius: var(--ui-control-radius); background: var(--ui-surface-muted); }
@@ -91,7 +91,7 @@
 .guidance p { color: var(--brand-muted); margin: 0 0 9px; }
 .unsure { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--brand-ink); cursor: pointer; margin: 20px 0; line-height: 1.5; }
 .awardQuestion { border-top: 1px solid var(--ui-line); padding-top: 23px; margin: 25px 0 18px; }
-.awardQuestion h2 { font-size: 17px; font-weight: 600; line-height: 1.5; margin: 0; }
+.awardQuestion h2 { font-size: 17px; font-weight: var(--type-heading-weight); line-height: 1.3; letter-spacing: var(--type-heading-tracking); margin: 0; }
 .awardQuestion > p { color: var(--brand-muted); font-size: 14px; line-height: 1.6; margin: 8px 0 17px; }
 .awardOptions { grid-template-columns: 1fr 1fr 1fr; gap: 9px; }
 .awardOptions .choice { font-size: 14px; gap: 8px; padding: 12px; }
@@ -118,7 +118,7 @@
 .error p + p { margin-top: 8px; }
 .error a, .error button { display: inline-block; margin-top: 8px; color: var(--ui-danger-text); text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0; font-size: 14px; }
 .conflict { border: 1px solid var(--ui-warning-line); border-radius: var(--ui-radius); background: var(--ui-warning-bg); padding: 20px; margin-top: 16px; }
-.conflict h2 { font-size: 17px; margin: 0 0 16px; }
+.conflict h2 { font-size: 17px; font-weight: var(--type-heading-weight); line-height: 1.3; letter-spacing: var(--type-heading-tracking); margin: 0 0 16px; }
 .conflict dl { display: grid; gap: 9px; margin: 0; }
 .conflict dl > div { display: grid; grid-template-columns: 135px 1fr; gap: 13px; font-size: 14px; line-height: 1.55; }
 .conflict dt { color: var(--ui-warning-text); }
@@ -128,7 +128,7 @@
 .conflictActions button { flex: 1; min-width: 180px; padding: 10px 14px; font-size: 14px; }
 .loading, .loadError { text-align: center; padding-top: 55px; padding-bottom: 55px; }
 .loading > svg { color: var(--brand-forest); margin: 0 auto 20px; }
-.loading h1, .loadError h1 { font-size: 26px; font-weight: 500; letter-spacing: -.6px; }
+.loading h1, .loadError h1 { font-size: 26px; font-weight: var(--type-heading-weight); line-height: 1.2; letter-spacing: var(--type-heading-tracking); }
 .loading p, .loadError p { margin: 15px auto 25px; color: var(--brand-muted); font-size: 16px; line-height: 1.7; max-width: 480px; }
 .quietLink { display: inline-block; color: var(--brand-ink); font-size: 14px; line-height: 1.6; text-decoration: underline; text-underline-offset: 4px; }
 .loadError .quietLink { display: block; margin-top: 22px; }
@@ -140,7 +140,7 @@
 .journeyInner { width: 100%; max-width: 550px; }
 .journeyIntro { position: relative; z-index: 2; text-align: center; }
 .journeyEyebrow { margin: 0 0 21px; color: var(--brand-citrus); font-size: 12px; font-weight: 650; letter-spacing: 2px; }
-.setup .journeyIntro h2 { margin: 0; color: #f5f8ec; font-size: clamp(37px, 3.35vw, 64px); font-weight: 450; line-height: 1.06; letter-spacing: -2px; }
+.setup .journeyIntro h2 { margin: 0; color: #f5f8ec; font-size: clamp(37px, 3.35vw, 64px); font-weight: 500; line-height: 1.12; letter-spacing: -.03em; }
 .journeyIntro h2 span { display: block; margin-top: 5px; color: var(--brand-citrus); font-family: var(--font-brand-editorial); font-style: italic; font-weight: 400; font-size: 1.08em; }
 .journeyIntro > p:last-child { margin: 20px auto 0; max-width: 390px; font-size: 16px; line-height: 1.75; color: #c4d8cb; }
 .illustration { position: relative; width: min(100%, 510px); min-height: 420px; padding: 37px 0 40px; margin: 40px auto 0; }
@@ -186,7 +186,7 @@
   .progressTrack { margin-bottom: 29px; }
   .progressHeader { font-size: 12px; letter-spacing: 1.2px; }
   .stepHeading { margin-bottom: 24px; }
-  .stepHeading h1 { font-size: 30px; letter-spacing: -.8px; }
+  .stepHeading h1 { font-size: 30px; }
   .stepHeading p { font-size: 16px; }
   .twoOptions, .visaOptions { grid-template-columns: 1fr; }
   .choice { padding: 13px 14px; }
