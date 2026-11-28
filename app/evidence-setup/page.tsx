@@ -16,5 +16,5 @@ export default async function EvidenceSetupPage({ searchParams }: { searchParams
   const flow = await getAccountFlow(env.DB, user.userId);
   if (flow === 'intake') redirect('/onboarding');
   if (flow === 'workspace' && !editMode) redirect('/workspace?view=overview');
-  return <Workspace user={{ userId: user.userId, displayName: user.displayName, email: user.email }} evidenceSetup evidenceSetupEdit={editMode} initialPage="evidence" />;
+  return <Workspace user={{ userId: user.userId, displayName: user.displayName, email: user.email, provider: user.provider }} evidenceSetup evidenceSetupEdit={editMode} initialPage="evidence" />;
 }

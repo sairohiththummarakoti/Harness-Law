@@ -1,11 +1,11 @@
-import { ArrowUpRight, FolderOpen } from "lucide-react";
+import { FolderOpen } from "lucide-react";
 import styles from "./account.module.css";
 
-export default function AccountDrives({ userId }: { userId: string }) {
+export default function AccountDrives({ userId, onNavigate }: { userId: string; onNavigate: (page: string) => void }) {
   if (!userId) return null;
   return <section className={styles.card}>
-    <h2><FolderOpen size={18} style={{ verticalAlign: "middle", marginRight: 8 }} />Evidence & connected locations</h2>
+    <h2 className={styles.cardTitle}><FolderOpen size={20} aria-hidden="true" />Evidence & connected locations</h2>
     <p className={styles.cardDesc}>Manage cloud connections, uploaded files, and evidence folders together in your Evidence library.</p>
-    <a href="/workspace?view=evidence" className={styles.navLink}>Open Evidence library <ArrowUpRight size={15} style={{ verticalAlign: "middle" }} /></a>
+    <button type="button" onClick={() => onNavigate("evidence")} className={styles.navLink}>Open Evidence library</button>
   </section>;
 }
