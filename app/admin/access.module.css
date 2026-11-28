@@ -1,9 +1,10 @@
 .shell { min-height: 100dvh; padding: 32px clamp(24px, 6vw, 88px); background: var(--brand-forest); color: #f5f8ef; font-family: var(--font-brand-sans); }
 .brand { display: inline-flex; font-size: 24px; }
-.card { max-width: 580px; margin: clamp(64px, 16vh, 160px) auto; padding: 40px; background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: var(--ui-radius); color: var(--brand-ink); }
+.card { max-width: 580px; margin: clamp(64px, 16vh, 160px) auto; padding: 28px; background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: var(--ui-radius); color: var(--brand-ink); }
 .eyebrow { font-size: 12px; letter-spacing: .12em; color: var(--brand-muted); }
-.card h1 { font: var(--type-heading-weight) clamp(28px, 4vw, 40px)/1.15 var(--font-brand-sans); letter-spacing: var(--type-heading-tracking); margin: 18px 0; }
+.card h1 { font: var(--type-heading-weight) clamp(28px, 4vw, 40px)/1.15 var(--font-brand-sans); letter-spacing: var(--type-heading-tracking); margin: 12px 0; }
 .card p { font-size: 16px; line-height: 1.65; color: var(--brand-muted); }
+.card h1 + p { font-family: var(--font-brand-accent); font-style: italic; font-weight: 400; font-size: var(--type-subtitle-size); line-height: var(--type-subtitle-line-height); letter-spacing: normal; }
 .card a { display: inline-flex; margin-top: 24px; padding: 12px 20px; min-height: 44px; align-items: center; background: var(--brand-citrus); border-radius: var(--ui-control-radius); font-size: 14px; font-weight: var(--type-label-weight); text-decoration: none; }
 .shell a:focus-visible { outline: 3px solid var(--brand-citrus); outline-offset: 5px; }
 .card a:focus-visible { outline-color: var(--brand-forest); }

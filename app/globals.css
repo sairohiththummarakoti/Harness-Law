@@ -3,6 +3,8 @@
 @import "tw-animate-css";
 @import "../vendor/shadcn-tailwind-4.13.0.css";
 
+@font-face { font-family: 'Instrument Serif'; src: url('/fonts/instrument-serif-italic-latin.woff2') format('woff2'); font-style: italic; font-weight: 400; font-display: swap; }
+
 @font-face { font-family: 'Instrument Sans'; src: url('/fonts/instrument-sans-latin-ext-variable.woff2') format('woff2'); font-style: normal; font-weight: 400 700; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 @font-face { font-family: 'Instrument Sans'; src: url('/fonts/instrument-sans-latin-variable.woff2') format('woff2'); font-style: normal; font-weight: 400 700; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 @font-face { font-family: 'Instrument Sans'; src: url('/fonts/instrument-sans-italic-latin-ext-variable.woff2') format('woff2'); font-style: italic; font-weight: 400 700; font-display: swap; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
@@ -16,20 +18,23 @@
   --ui-canvas: #f6f8f5; --ui-surface: #fff; --ui-surface-muted: #f2f5f1;
   --ui-line: #dce4dd; --ui-line-strong: #b7cabc; --ui-accent-soft: #edf4d8;
   --ui-accent-line: #bdcf8d; --ui-hover: #f0f5e9; --ui-focus: #26704c;
-  --ui-radius: 12px; --ui-control-radius: 8px; --ui-shadow: 0 2px 8px #082f2605;
+  --ui-radius: 6px; --ui-control-radius: 4px; --ui-shadow: none;
   --ui-warning-bg: #fff8e9; --ui-warning-line: #e8d6ae; --ui-warning-text: #7e5b20;
   --ui-danger-bg: #fff4f1; --ui-danger-line: #e8c6bf; --ui-danger-text: #914b3e;
   --font-brand-sans: 'Instrument Sans', 'Segoe UI', Arial, sans-serif;
+  --font-brand-accent: 'Instrument Serif', Georgia, serif;
   --font-brand-editorial: var(--font-brand-sans);
+  --type-subtitle-size: 1.25rem;
+  --type-subtitle-line-height: 1.4;
   --type-display-weight: 450;
-  --type-heading-weight: 450;
+  --type-heading-weight: 500;
   --type-label-weight: 500;
   --type-heading-tracking: -.015em;
   --background: var(--brand-paper); --foreground: var(--brand-ink); --card: #fff; --card-foreground: var(--brand-ink);
   --popover: #fff; --popover-foreground: var(--brand-ink); --primary: var(--brand-forest); --primary-foreground: #fff;
   --secondary: var(--brand-soft); --secondary-foreground: var(--brand-ink); --muted: #edf3ee; --muted-foreground: var(--brand-muted);
   --accent: var(--brand-citrus); --accent-foreground: var(--brand-ink); --destructive: #a0473e; --border: var(--brand-line);
-  --input: var(--brand-line); --ring: #26704c; --radius: .625rem; --sidebar: var(--brand-forest); --sidebar-foreground: #d0ded4;
+  --input: var(--brand-line); --ring: #26704c; --radius: .375rem; --sidebar: var(--brand-forest); --sidebar-foreground: #d0ded4;
   --sidebar-primary: var(--brand-citrus); --sidebar-primary-foreground: var(--brand-ink); --sidebar-accent: #164838;
   --sidebar-accent-foreground: #f5f8ec; --sidebar-border: #3b5c4d; --sidebar-ring: var(--brand-citrus);
   --ink: var(--brand-ink); --forest: var(--brand-forest); --subtle: var(--brand-muted); --serif: var(--font-brand-sans);
