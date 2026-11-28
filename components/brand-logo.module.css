@@ -3,7 +3,7 @@
   align-items: center;
   gap: var(--brand-mark-gap, .55em);
   color: var(--brand-forest, #082f26);
-  font-family: var(--font-brand-sans, 'Assistant', 'Segoe UI', sans-serif);
+  font-family: var(--font-brand-sans, 'Instrument Sans', 'Segoe UI', sans-serif);
   font-size: var(--logo-size, inherit);
   font-weight: 400;
   line-height: 1.15;
