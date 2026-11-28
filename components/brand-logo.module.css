@@ -3,11 +3,11 @@
   align-items: center;
   gap: var(--brand-mark-gap, .55em);
   color: var(--brand-forest, #082f26);
-  font-family: var(--font-brand-sans, 'Inter', 'Segoe UI', sans-serif);
+  font-family: var(--font-brand-sans, 'Assistant', 'Segoe UI', sans-serif);
   font-size: var(--logo-size, inherit);
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.15;
-  letter-spacing: -.035em;
+  letter-spacing: -.015em;
   white-space: nowrap;
 }
 .mark {

@@ -8,19 +8,19 @@
 .banner summary::-webkit-details-marker { display: none; }
 .symbol { display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border-radius: var(--ui-control-radius); background: var(--ui-accent-soft); color: var(--brand-forest); }
 .bannerCopy { display: grid; gap: 4px; color: var(--brand-muted); font-size: 14px; line-height: 1.5; }
-.bannerCopy strong { color: var(--brand-ink); font-size: 16px; font-weight: 600; }
-.kicker { color: var(--brand-muted); text-transform: uppercase; letter-spacing: 1px; font-size: 12px; font-weight: 600; }
-.expand { display: flex; align-items: center; gap: 7px; margin-left: auto; white-space: nowrap; color: var(--brand-forest); font-size: 14px; font-weight: 600; }
+.bannerCopy strong { color: var(--brand-ink); font-size: 16px; font-weight: var(--type-heading-weight); letter-spacing: var(--type-heading-tracking); }
+.kicker { color: var(--brand-muted); text-transform: uppercase; letter-spacing: 1px; font-size: 12px; font-weight: var(--type-label-weight); }
+.expand { display: flex; align-items: center; gap: 7px; margin-left: auto; white-space: nowrap; color: var(--brand-forest); font-size: 14px; font-weight: var(--type-label-weight); }
 .banner[open] .expand svg { transform: rotate(180deg); }
 .banner summary:focus-visible { outline: 3px solid var(--ui-focus); outline-offset: -4px; }
 .history { padding: 0 22px 22px; border-top: 1px solid var(--ui-line); background: var(--ui-surface); }
 .history article { padding: 22px 0; border-bottom: 1px solid var(--ui-line); }
-.history h3 { margin: 6px 0; font-size: 18px; font-weight: 600; color: var(--brand-ink); }
-.history h4 { margin: 14px 0 5px; font-size: 16px; color: var(--brand-ink); }
+.history h3 { margin: 6px 0; font-size: 18px; font-weight: var(--type-heading-weight); color: var(--brand-ink); letter-spacing: var(--type-heading-tracking); }
+.history h4 { margin: 14px 0 5px; font-size: 16px; color: var(--brand-ink); font-weight: var(--type-heading-weight); letter-spacing: var(--type-heading-tracking); }
 .history p, .history li { color: var(--brand-muted); font-size: 16px; line-height: 1.7; }
 .history ul { padding-left: 21px; margin: 12px 0; }
 .history li + li { margin-top: 7px; }
-.history a { display: inline; font-size: 14px; font-weight: 550; }
+.history a { display: inline; font-size: 14px; font-weight: var(--type-label-weight); }
 .history a svg { display: inline; vertical-align: middle; margin-left: 3px; }
 .recordDate { font-size: 12px; color: var(--brand-muted); }
 .history p.scope { margin: 0; color: var(--brand-muted); }
