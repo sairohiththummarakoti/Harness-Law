@@ -30,7 +30,7 @@ const steps = [
 const questions = [
   {
     question: "When will I see intake, and can I change it later?",
-    answer: "Intake opens automatically only on your first sign-in. You can finish it then or choose Finish later; future sign-ins take you to your workspace. On Overview, choose Start intake, Continue intake, or Edit intake to return to your saved answers. A valid change can be saved without repeating the other questions.",
+    answer: "On your first sign-in, complete the first four required intake steps. You can finish the optional questions later, then add evidence or choose Add evidence later to reach Overview. Future sign-ins return to your saved stage until setup is complete, then open your workspace. From Overview, choose Start intake, Continue intake, or Edit intake to follow the questionnaire and Add evidence flow again. Your saved answers and existing evidence stay in place.",
   },
   {
     question: "Can I use the same file to fill different forms?",

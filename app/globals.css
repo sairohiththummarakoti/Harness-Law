@@ -10,6 +10,13 @@
   color-scheme: light;
   --brand-forest: #082f26; --brand-citrus: #d8ed94; --brand-paper: #fafbf7;
   --brand-ink: #143b2e; --brand-muted: #52615b; --brand-line: #cbd9d0; --brand-soft: #dfece2;
+  /* Shared signed-in surfaces: color supports an action or state, not a page. */
+  --ui-canvas: #f6f8f5; --ui-surface: #fff; --ui-surface-muted: #f2f5f1;
+  --ui-line: #dce4dd; --ui-line-strong: #b7cabc; --ui-accent-soft: #edf4d8;
+  --ui-accent-line: #bdcf8d; --ui-hover: #f0f5e9; --ui-focus: #26704c;
+  --ui-radius: 12px; --ui-control-radius: 8px; --ui-shadow: 0 2px 8px #082f2605;
+  --ui-warning-bg: #fff8e9; --ui-warning-line: #e8d6ae; --ui-warning-text: #7e5b20;
+  --ui-danger-bg: #fff4f1; --ui-danger-line: #e8c6bf; --ui-danger-text: #914b3e;
   --font-brand-sans: 'DM Sans', 'Segoe UI', Arial, sans-serif;
   --font-brand-editorial: 'Instrument Serif', Georgia, serif;
   --background: var(--brand-paper); --foreground: var(--brand-ink); --card: #fff; --card-foreground: var(--brand-ink);
