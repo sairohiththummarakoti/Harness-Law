@@ -13,7 +13,7 @@ import { accountGreeting } from "@/lib/account-greeting";
 
 type Choice = { value: string; label: string; description?: string };
 const headings: Record<CurrentIntakeStep, { title: string; description: string }> = {
-  profile: { title: "Let’s start with you.", description: "Your personal and professional details, kept together in your profile." },
+  profile: { title: "Let’s start with you.", description: "Your personal details and visa plans, kept together in one place." },
   countries: { title: "Where does your story begin?", description: "Your birthplace, where you live, and your citizenship are separate details." },
   address: { title: "Where can you receive mail?", description: "Add your current mailing address. You can update it from your profile at any time." },
   field: { title: "What is your field of expertise?", description: "Choose a broad category, then describe the specific work you do." },
@@ -198,14 +198,6 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
                 <div className={styles.questionLabel}>Visa interest</div>
                 <div className={styles.visaOptions}>{VISA_OPTIONS.map(option => <label key={option.id} className={`${styles.choice} ${styles.visaChoice} ${answers.visaType === option.id ? styles.selected : ""}`}><input type="radio" name="visa-interest" required checked={answers.visaType === option.id} onChange={() => patch("visaType", option.id)} /><span><strong>{option.label}</strong><small>{option.description}</small></span></label>)}</div>
                 {answers.visaType === "o1" && <p className={styles.helpText}>You can save your O-1 interest and organize evidence. Case drafting tools currently focus on EB-1A.</p>}
-                <h2 className={styles.formSection}>Professional background</h2>
-                <div className={styles.fieldGrid}>
-                  <label className={styles.field}><span>Current or most recent role</span><input autoComplete="organization-title" required maxLength={500} value={answers.role} onChange={event => patch("role", event.target.value)} placeholder="Your role, or current situation" /></label>
-                  <label className={styles.field}><span>Organization</span><input autoComplete="organization" required maxLength={500} value={answers.organization ?? ""} onChange={event => patch("organization", event.target.value)} placeholder="Organization or Independent" /></label>
-                </div>
-                <label className={styles.field}><span>Employment and research timeline</span><textarea rows={3} required maxLength={50000} value={answers.timeline ?? ""} onChange={event => patch("timeline", event.target.value)} placeholder="Key roles, organizations, and dates" /></label>
-                <label className={styles.field}><span>Key accomplishments</span><textarea rows={3} required maxLength={50000} value={answers.achievements ?? ""} onChange={event => patch("achievements", event.target.value)} placeholder="A brief summary of your work and impact" /></label>
-                <label className={styles.field}><span>Intended work in the United States</span><textarea rows={3} required maxLength={50000} value={answers.intendedWork ?? ""} onChange={event => patch("intendedWork", event.target.value)} placeholder="The work you plan to continue or pursue" /></label>
               </>}
               {step === "countries" && <>
                 <Picker label="Country of birth" placeholder="Select country of birth" options={BIRTH_COUNTRIES.map(country => ({ value: country.code, label: country.name }))} selected={answers.birthCountry ? [answers.birthCountry] : []} disabled={blocked} onChoose={value => setAnswers(current => ({ ...current, birthCountry: value, birthCountryOther: value === "OTHER" ? current.birthCountryOther : "" }))} />

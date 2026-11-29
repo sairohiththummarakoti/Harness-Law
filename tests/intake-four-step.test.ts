@@ -7,7 +7,7 @@ import { caseSchema } from '../lib/validation.ts';
 import { getAccountFlow } from '../lib/intake-entry.ts';
 import { CORE_ANSWERS, coreCase, flowFixture } from './helpers/account-flow-fixture.ts';
 
-test('four required intake steps save every profile field once and preserve evidence', () => {
+test('four required intake steps save personal details and field without professional background', () => {
   let state = createEmptyCase();
   state.documents = [{ ...createSampleCase().documents[0], sample: false }];
   state.criteria = ['C04'];
@@ -27,10 +27,9 @@ test('four required intake steps save every profile field once and preserve evid
   assert.equal(state.profile.address, input.address);
   assert.equal(state.profile.country, 'United States');
   assert.equal(state.profile.priorNames, input.priorNames);
-  assert.equal(state.professional.organization, input.organization);
-  assert.equal(state.professional.timeline, input.timeline);
-  assert.equal(state.professional.achievements, input.achievements);
-  assert.equal(state.professional.intendedWork, input.intendedWork);
+  for (const key of ['role', 'organization', 'timeline', 'achievements', 'intendedWork'] as const) {
+    assert.equal(state.professional[key], before.professional[key], `${key} is not collected`);
+  }
   assert.equal(state.professional.field, input.field);
   assert.deepEqual(state.documents, before.documents);
   assert.deepEqual(state.criteria, before.criteria);
@@ -40,7 +39,7 @@ test('required step validation blocks skip attempts and forged completion', () =
   const blank = createEmptyCase();
   for (const step of ['countries', 'address', 'field'] as const) assert.throws(() => applyIntakeStep(blank, step, CORE_ANSWERS), /earlier/);
   const invalids = [
-    ['profile', 'email'], ['profile', 'phone'], ['profile', 'role'], ['profile', 'timeline'], ['profile', 'achievements'], ['profile', 'intendedWork'],
+    ['profile', 'email'], ['profile', 'phone'],
     ['countries', 'birthCountry'], ['countries', 'residenceCountry'], ['address', 'address'], ['field', 'fieldCategory'], ['field', 'field'],
   ] as const;
   for (const [step, key] of invalids) assert.ok(intakeStepError({ ...CORE_ANSWERS, [key]: '' }, step), `${key} required`);
@@ -49,6 +48,23 @@ test('required step validation blocks skip attempts and forged completion', () =
   invalid.intake!.answers.address = CORE_ANSWERS.address; invalid.intake!.step = 'countries';
   assert.equal(caseSchema.safeParse(invalid).success, false);
   assert.throws(() => applyIntakeStep(createSampleCase(), 'profile', CORE_ANSWERS), /personal intake/);
+});
+
+test('intake completes with no professional background and preserves previously saved answers', () => {
+  const input = { ...CORE_ANSWERS, role: '', organization: '', timeline: '', achievements: '', intendedWork: '' };
+  let empty = createEmptyCase();
+  for (const step of getIntakeSteps()) empty = applyIntakeStep(empty, step, input);
+  assert.equal(hasCompletedRequiredIntake(empty), true);
+  assert.ok(caseSchema.safeParse(empty).success);
+
+  let existing = applyAction(coreCase(), { type: 'professional', patch: {
+    role: 'Saved role', organization: 'Saved organization', timeline: 'Saved timeline',
+    achievements: 'Saved achievements', intendedWork: 'Saved intended work',
+  } });
+  const professional = structuredClone(existing.professional);
+  for (const step of getIntakeSteps()) existing = applyIntakeStep(existing, step, input);
+  assert.deepEqual(existing.professional, professional);
+  assert.equal(hasCompletedRequiredIntake(existing), true);
 });
 
 test('visa choices are only EB-1A and O-1 with appropriate USCIS field categories', () => {

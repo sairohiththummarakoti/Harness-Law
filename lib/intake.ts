@@ -34,7 +34,7 @@ export function hasCompletedRequiredIntake(state: Pick<CaseState, 'intake'>): bo
 }
 
 export const INTAKE_STEP_FIELDS: Record<IntakeStep, readonly (keyof IntakeAnswers)[]> = {
-  profile: ['fullName', 'preferredName', 'email', 'phone', 'priorNames', 'helpFor', 'visaType', 'role', 'organization', 'timeline', 'achievements', 'intendedWork'],
+  profile: ['fullName', 'preferredName', 'email', 'phone', 'priorNames', 'helpFor', 'visaType'],
   countries: ['birthCountry', 'birthCountryOther', 'residenceCountry', 'citizenships'],
   address: ['address'], field: ['fieldCategory', 'field'],
   basics: ['fullName', 'phone', 'helpFor'], visa: ['visaType'], birth: ['birthCountry', 'birthCountryOther'],
@@ -243,12 +243,7 @@ function profileStepError(answers: IntakeAnswers): string | null {
     || (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answers.email ?? '') ? 'Enter a valid contact email address.' : null)
     || required(answers.phone, 'your phone number', 100)
     || (!['myself', 'employees'].includes(answers.helpFor) ? 'Choose who needs immigration help.' : null)
-    || (!(VISA_IDS as readonly string[]).includes(answers.visaType) ? 'Choose EB-1A or O-1 to continue.' : null)
-    || required(answers.role, 'your current or most recent role')
-    || required(answers.organization ?? '', 'your organization, or Independent if applicable')
-    || required(answers.timeline ?? '', 'your employment and research timeline', 50000)
-    || required(answers.achievements ?? '', 'your key accomplishments', 50000)
-    || required(answers.intendedWork ?? '', 'your intended work in the United States', 50000);
+    || (!(VISA_IDS as readonly string[]).includes(answers.visaType) ? 'Choose EB-1A or O-1 to continue.' : null);
 }
 /** Prefill from the existing profile; entering intake never discards a legacy answer. */
 export function currentIntakeAnswers(state: CaseState, initialName = '', initialEmail = ''): IntakeAnswers {

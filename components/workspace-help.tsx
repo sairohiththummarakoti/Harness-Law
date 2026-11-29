@@ -8,7 +8,7 @@ const steps = [
     page: "profile",
     icon: UserRound,
     title: "Review your profile",
-    description: "Your intake answers carry into your profile. Review your contact and professional details, and edit them here as your preparation develops.",
+    description: "Your personal intake answers carry into your profile. Review your identity and contact details, and update them here when something changes.",
     action: "Open your profile",
   },
   {
@@ -30,7 +30,7 @@ const steps = [
 const questions = [
   {
     question: "Do I need to enter my intake details again?",
-    answer: "No. Intake saves your personal and professional details, countries, address, and field in one flow. Those answers carry into your profile and are reused in your preparation. Edit saved information from your profile or choose Edit intake from Overview; you do not need a separate applicant worksheet.",
+    answer: "No. Intake saves your personal details, countries, address, and field in one flow. Your personal details carry into Your profile and are reused in your preparation. To update your field of expertise or visa interest, choose Edit intake from Overview. There is no separate applicant worksheet.",
   },
   {
     question: "When will I see intake, and can I change it later?",
