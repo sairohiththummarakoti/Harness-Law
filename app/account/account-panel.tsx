@@ -24,7 +24,7 @@ export default function AccountPanel({ user, onNavigate, isSample = false }: {
     <div className="page-heading">
       <div>
         <span className="eyebrow">YOUR ACCOUNT</span>
-        <h1>Account management</h1>
+        <h1>Account &amp; security</h1>
         <p className="title-subtitle">Manage your sign-in, security, and account details.</p>
       </div>
     </div>

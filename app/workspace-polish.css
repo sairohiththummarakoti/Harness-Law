@@ -552,3 +552,11 @@ html:has(.app-shell) { min-width: 0; }
 .app-shell .overview-shortcuts .shortcut-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 23px; margin-bottom: 6px; }
 .app-shell .overview-shortcuts .shortcut-title strong { margin: 0; }
 .app-shell .overview-shortcuts .overview-next-badge { margin: 0; font-size: 11px; flex-shrink: 0; }
+/* Keep account access visible while the primary navigation scrolls. */
+.app-shell .sidebar { overflow: hidden; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+.app-shell .sidebar > :is(.sidebar-brand-row, .case-context, .sidebar-bottom) { flex-shrink: 0; }
+.app-shell .sidebar > nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 3px; margin: 0 -3px; scrollbar-width: thin; scrollbar-color: #466258 transparent; }
+.app-shell .sidebar-bottom { margin-top: 10px; padding-top: 10px; }
+@media (min-width: 1051px) {
+  .app-shell.sidebar-collapsed .sidebar > nav { flex: 1 1 auto; }
+}
