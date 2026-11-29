@@ -558,7 +558,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     const showIntake = !isSample && caseLoaded;
     const nextAction = progress.actions[0];
     const shortcuts = [
-      { page: "profile", title: "Your profile", detail: "Your background and achievements", icon: UserRound },
+      { page: "profile", title: "Your profile", detail: "Your personal and contact details", icon: UserRound },
       { page: "evidence", title: "Evidence library", detail: "Files, folders and cloud locations", icon: FolderOpen },
       { page: "criteria", title: "EB-1A Guide", detail: "Explore the USCIS criteria", icon: ListChecks },
     ];
