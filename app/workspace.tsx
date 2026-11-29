@@ -548,7 +548,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     const shortcuts = [
       { page: "profile", title: "Your profile", detail: "Your background and achievements", icon: UserRound },
       { page: "evidence", title: "Evidence library", detail: "Files, folders and cloud locations", icon: FolderOpen },
-      { page: "criteria", title: "EB-1A Guide", detail: "Explore the USCIS criteria", icon: BookOpen },
+      { page: "criteria", title: "EB-1A Guide", detail: "Explore the USCIS criteria", icon: ListChecks },
     ];
     const additionalActions = progress.actions.filter(action => !shortcuts.some(item => item.page === action.page) && !action.page.startsWith("criterion:"));
     return <div className="overview-page">
