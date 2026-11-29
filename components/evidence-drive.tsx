@@ -10,6 +10,7 @@ type Manage = { kind: "create" } | { kind: "rename" | "move-folder" | "delete-fo
 export type EvidenceDriveProps = {
   state: CaseState;
   initialFilter?: string;
+  navigationKey?: number;
   disabled: boolean;
   uploading: boolean;
   uploadError: string;
@@ -80,7 +81,7 @@ function ActionMenu({ label, open, onToggle, onClose, items, children, disabled 
   </div>;
 }
 
-export function EvidenceDrive({ state, initialFilter = "all", disabled, uploading, uploadError, onUpload, onRequestUpload, onDelete, onOpen, onDownload, onAction, sources, setup = false, onOpenConnection, onRename, onRenameFolder, onReplace }: EvidenceDriveProps) {
+export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0, disabled, uploading, uploadError, onUpload, onRequestUpload, onDelete, onOpen, onDownload, onAction, sources, setup = false, onOpenConnection, onRename, onRenameFolder, onReplace }: EvidenceDriveProps) {
   const folders = state.folders ?? [];
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -115,7 +116,7 @@ export function EvidenceDrive({ state, initialFilter = "all", disabled, uploadin
   const deletingFileCount = state.documents.filter(document => document.folderId && deletingFolderIds.has(document.folderId)).length;
   const isDelete = manage?.kind === "delete-file" || manage?.kind === "delete-folder";
 
-  useEffect(() => { setCurrentId(null); setQuery(""); setFilter(initialFilter); setManage(null); setDragging(false); setDropError(""); setOpenMenu(null); setDeleting(false); }, [state.id, state.mode, initialFilter]);
+  useEffect(() => { setCurrentId(null); setQuery(""); setFilter(initialFilter); setManage(null); setDragging(false); setDropError(""); setOpenMenu(null); setDeleting(false); }, [state.id, state.mode, initialFilter, navigationKey]);
   useEffect(() => { setOpenMenu(null); }, [query, filter, view]);
   useEffect(() => { if (manage && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [manage]);
 
