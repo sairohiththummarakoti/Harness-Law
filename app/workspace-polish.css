@@ -512,3 +512,22 @@ html:has(.app-shell) { min-width: 0; }
   .applicant-summary dl { grid-template-columns: 1fr; gap: 16px; }
   .legacy-applicant-row { align-items: flex-start; flex-direction: column; }
 }
+.app-shell .overview-section-list { overflow: hidden; }
+.app-shell .overview-section-row { display: flex; align-items: center; width: 100%; gap: 16px; padding: 14px 18px; border: 0; border-bottom: 1px solid var(--ui-line); background: var(--ui-surface); color: var(--brand-ink); text-align: left; }
+.app-shell .overview-section-row:last-child { border-bottom: 0; }
+.app-shell .overview-section-row:hover { background: var(--ui-surface-muted); }
+.app-shell .overview-section-row > svg { flex-shrink: 0; }
+.app-shell .overview-section-name { flex: 1; min-width: 0; }
+.app-shell .overview-section-name strong { display: block; font-size: 16px; font-weight: 600; }
+.app-shell .overview-section-name small { display: block; margin-top: 2px; font-size: 14px; color: var(--brand-muted); }
+.app-shell .overview-section-status { font-size: 14px; color: var(--brand-muted); }
+.app-shell .overview-section-status.complete { color: #276548; }
+.app-shell .saved-profile-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--ui-line); }
+.app-shell .saved-profile-field > div { min-width: 0; }
+.app-shell .saved-profile-field p { margin: 5px 0 0; overflow-wrap: anywhere; }
+.app-shell .saved-profile-field > button { flex-shrink: 0; }
+.app-shell .profile-detail-field > .link-button { font-size: 14px; margin-top: 6px; }
+@media (max-width: 600px) {
+  .app-shell .overview-section-row { gap: 12px; flex-wrap: wrap; }
+  .app-shell .overview-section-status { order: 1; width: 100%; padding-left: 46px; }
+}

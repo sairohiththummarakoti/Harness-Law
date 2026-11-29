@@ -192,7 +192,7 @@ export function EvidenceDrive({ state, initialFilter = "all", disabled, uploadin
       {(!sources || folderId) && <ActionMenu label="Upload to Evidence" primary disabled={locked} open={openMenu === "upload"} onToggle={() => setOpenMenu(openMenu === "upload" ? null : "upload")} onClose={() => setOpenMenu(null)} items={[
         { label: "Upload files", icon: <FileText size={17} />, onSelect: () => { setDropError(""); onRequestUpload(folderId, "files"); } },
         { label: "Upload folder", icon: <Folder size={17} />, onSelect: () => { setDropError(""); onRequestUpload(folderId, "folder"); } },
-      ]}>{uploading ? <Loader2 size={17} className={styles.spinner} aria-hidden="true" /> : <Upload size={17} aria-hidden="true" />}{uploading ? "Uploading…" : "Upload"}<ChevronDown size={15} aria-hidden="true" /></ActionMenu>}
+      ]}>{uploading ? <Loader2 size={17} className={styles.spinner} aria-hidden="true" /> : <Upload size={17} aria-hidden="true" />}{uploading ? "Uploading…" : folderId ? "Upload here" : "Upload"}<ChevronDown size={15} aria-hidden="true" /></ActionMenu>}
     </div></div>
     {sources}
     {state.mode === "sample" && <p className={styles.sampleNotice}>Fictional sample files. Folder changes are temporary; personal uploads belong in your own workspace.</p>}
@@ -215,7 +215,7 @@ export function EvidenceDrive({ state, initialFilter = "all", disabled, uploadin
           <span className={styles.date}>{dateLabel(document.uploadedAt)}</span><span className={styles.size}>{sizeLabel(document.bytes)}</span>{documentMenu(document)}
         </article>)}
       </section>}
-      {!documents.length && !visibleFolders.length && <div className={styles.empty}><Folder size={36} aria-hidden="true" /><h2>{searching || filter !== "all" ? "No matching files" : folderId ? "This folder is ready for your files" : "Your documents start here"}</h2><p>{searching || filter !== "all" ? "Try another search or filter." : sources && !folderId ? "Choose a source above to create your first folder, or drop files here." : "Choose Upload above to add files or an entire folder, or drop files here."}</p>{(searching || filter !== "all") && <button className="button secondary small" type="button" onClick={() => { setQuery(""); setFilter("all"); }}>Clear filters</button>}</div>}
+      {!documents.length && !visibleFolders.length && <div className={styles.empty}><Folder size={36} aria-hidden="true" /><h2>{searching || filter !== "all" ? "No matching files" : folderId ? "This folder is ready for your files" : "Your documents start here"}</h2><p>{searching || filter !== "all" ? "Try another search or filter." : sources && !folderId ? "Open Add a location above to connect a source or upload files, or drop files here." : "Choose Upload above to add files or an entire folder, or drop files here."}</p>{(searching || filter !== "all") && <button className="button secondary small" type="button" onClick={() => { setQuery(""); setFilter("all"); }}>Clear filters</button>}</div>}
       <div className={styles.bottomNote}><span>Drop files here · Upload a folder to keep its structure · Up to 20 MB per file</span><span>Moving a file keeps its source links.</span></div>
     </div>
     <p className={styles.help}>PDF, DOCX, TXT, Markdown, CSV, JSON, JPG and PNG. Folder uploads keep subfolders containing supported files; browsers do not include empty folders. Stored documents still need review; organizing a file does not verify its contents.</p>

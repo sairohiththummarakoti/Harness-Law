@@ -9,7 +9,7 @@ export interface IntakeAnswers {
   field: string; role: string; criteria: string[]; criteriaUnsure: boolean;
   majorAward: 'yes' | 'no' | 'unsure' | ''; notes: string;
 }
-export interface CaseIntake { version: 1; step: IntakeStep; answers: IntakeAnswers; completedAt?: string; firstCompletedAt?: string }
+export interface CaseIntake { version: 1; step: IntakeStep; answers: IntakeAnswers; completedAt?: string; firstCompletedAt?: string; criteriaInitializedAt?: string }
 
 export const REQUIRED_INTAKE_STEPS: readonly IntakeStep[] = ['basics', 'visa', 'birth', 'citizenships'];
 
@@ -47,6 +47,14 @@ export function intakeAnswersFromCase(state: CaseState, initialName = ''): Intak
     field: state.professional.field, role: state.professional.role,
     criteria: [], criteriaUnsure: false, majorAward: '', notes: '',
   };
+}
+
+/** Display current shared details without changing the stored merge baseline. */
+export function intakeAnswersForDisplay(state: CaseState, initialName = ''): IntakeAnswers {
+  const answers = intakeAnswersFromCase(state, initialName);
+  if (!hasCompletedRequiredIntake(state) && !state.intake?.firstCompletedAt && !state.intake?.completedAt) return answers;
+  return { ...answers, fullName: state.profile.fullName || answers.fullName, phone: state.profile.phone,
+    field: state.professional.field || answers.field, role: state.professional.role || answers.role };
 }
 
 /** Merge only the displayed question; another tab's other answers stay authoritative. */
@@ -127,16 +135,28 @@ function syncIntakeFields(state: CaseState, merged: IntakeAnswers, editedFields?
   return next;
 }
 
-function finishIntake(state: CaseState, merged: IntakeAnswers, editedFields?: readonly (keyof IntakeAnswers)[]): CaseState {
-  let next = syncIntakeFields(state, merged, editedFields);
-  // Only the first completed intake may initialize an empty criterion selection.
-  // Later edits must respect a deliberate decision to remove every criterion.
-  const firstCompletedAt = firstCompletion(state);
-  if (merged.visaType === 'eb1a' && !firstCompletedAt && state.criteria.length === 0) {
+/** Intake can initialize the workspace once; later Guide choices stay authoritative. */
+function initializeIntakeCriteria(state: CaseState, merged: IntakeAnswers): { state: CaseState; initializedAt?: string } {
+  const initializedAt = state.intake?.criteriaInitializedAt;
+  if (merged.visaType !== 'eb1a' || firstCompletion(state) || initializedAt) return { state, initializedAt };
+  let next = state;
+  if (!next.criteria.length) {
     for (const criterion of merged.criteria) next = applyAction(next, { type: 'toggle_criterion', criterion });
   }
+  return { state: next, initializedAt: next.intake?.criteriaInitializedAt ?? new Date().toISOString() };
+}
+
+function finishIntake(state: CaseState, merged: IntakeAnswers, editedFields?: readonly (keyof IntakeAnswers)[]): CaseState {
+  // Final review must not roll current profile edits back to an older intake snapshot.
+  if (!editedFields) {
+    const current = intakeAnswersForDisplay(state);
+    merged = { ...merged, fullName: current.fullName, phone: current.phone, field: current.field, role: current.role };
+  }
+  const initialized = initializeIntakeCriteria(syncIntakeFields(state, merged, editedFields), merged);
+  const next = initialized.state;
+  const firstCompletedAt = firstCompletion(state);
   const completedAt = new Date().toISOString();
-  next.intake = { version: 1, step: 'review', answers: structuredClone(merged), completedAt, firstCompletedAt: firstCompletedAt ?? completedAt };
+  next.intake = { version: 1, step: 'review', answers: structuredClone(merged), completedAt, firstCompletedAt: firstCompletedAt ?? completedAt, ...(initialized.initializedAt ? { criteriaInitializedAt: initialized.initializedAt } : {}) };
   next.updatedAt = completedAt;
   return next;
 }
@@ -161,16 +181,20 @@ export function applyIntakeStep(state: CaseState, step: IntakeStep, answers: Int
   // Make the required introduction usable in the workspace even when the
   // optional professional questions are deferred. Never overwrite newer work
   // with old optional answers while synchronizing these first four questions.
-  const next = step === 'citizenships' && !hasCompletedRequiredIntake(state)
+  let next = step === 'citizenships' && !hasCompletedRequiredIntake(state)
     ? syncIntakeFields(state, merged, ['fullName', 'phone'])
     // Save this optional answer into the workspace immediately, even if the
     // remaining questions are deferred. Replaying an unchanged intake answer
     // must not replace a more recent edit made in the professional profile.
+    : step === 'basics' && (hasCompletedRequiredIntake(state) || !!firstCompletion(state))
+      ? syncIntakeFields(state, merged, (['fullName', 'phone'] as const).filter(key => current[key] !== merged[key]))
     : step === 'background'
       ? syncIntakeFields(state, merged, (['field', 'role'] as const).filter(key => current[key] !== merged[key]))
     : structuredClone(state);
+  const initialized = step === 'criteria' ? initializeIntakeCriteria(next, merged) : { state: next, initializedAt: state.intake?.criteriaInitializedAt };
+  next = initialized.state;
   const firstCompletedAt = firstCompletion(state);
-  next.intake = { version: 1, step: nextStep, answers: merged, ...(firstCompletedAt ? { firstCompletedAt } : {}) };
+  next.intake = { version: 1, step: nextStep, answers: merged, ...(firstCompletedAt ? { firstCompletedAt } : {}), ...(initialized.initializedAt ? { criteriaInitializedAt: initialized.initializedAt } : {}) };
   next.updatedAt = new Date().toISOString();
   return next;
 }
@@ -185,7 +209,7 @@ export function applyIntakeEdit(state: CaseState, step: IntakeStep, answers: Int
   const invalidStep = getIntakeSteps(merged.visaType).find(item => intakeStepError(merged, item));
   if (invalidStep) {
     const saved = syncIntakeFields(next, merged, changedFields);
-    saved.intake = { version: 1, step: invalidStep, answers: merged, firstCompletedAt: firstCompletion(state) };
+    saved.intake = { version: 1, step: invalidStep, answers: merged, firstCompletedAt: firstCompletion(state), ...(next.intake?.criteriaInitializedAt ? { criteriaInitializedAt: next.intake.criteriaInitializedAt } : {}) };
     return saved;
   }
   // Use the original state so an unrelated correction cannot overwrite newer

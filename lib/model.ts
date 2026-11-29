@@ -184,6 +184,7 @@ export function applyAction(state:CaseState,action:Action):CaseState {
     case 'professional':s.professional={...s.professional,...action.patch};markStale(s,s.criteria);s.forms.reviewed=false;break;
     case 'toggle_criterion':{
       if(!CRITERIA.some(c=>c.id===action.criterion))break;
+      if(s.intake&&!s.intake.criteriaInitializedAt)s.intake.criteriaInitializedAt=now();
       if(s.criteria.includes(action.criterion)){s.criteria=s.criteria.filter(c=>c!==action.criterion);markStale(s,[action.criterion]);}
       else{s.criteria.push(action.criterion);s.runs[action.criterion]??=emptyRun(action.criterion);}
       activity(s,'Criteria selection updated',`${action.criterion}: source documents are preserved.`);break;

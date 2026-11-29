@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type InputHTMLAttributes } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes } from "react";
 import { ArrowLeft, Check, ChevronRight, Cloud, FileText, Folder, FolderOpen, HardDrive, Loader2, LockKeyhole, PencilLine, Plus, RefreshCw, Unplug, Upload, X } from "lucide-react";
 import type { CaseState } from "@/lib/model";
 import { folderNameError } from "@/lib/evidence-folders";
@@ -22,6 +22,7 @@ export interface DriveConnectProps {
   userId: string;
   returnTo: string;
   disabled?: boolean;
+  compact?: boolean;
   openConnectionId?: string | null;
   onCloseConnection: () => void;
   onNotify: (message: string) => void;
@@ -42,9 +43,12 @@ const bytes = (size: number) => !size ? "—" : size < 1024 * 1024 ? `${Math.max
 const messageOf = (error: unknown) => error instanceof Error ? error.message : "Something went wrong. Please try again.";
 const directoryAttributes = { webkitdirectory: "", directory: "" } as InputHTMLAttributes<HTMLInputElement>;
 
-export default function DriveConnect({ userId, returnTo, disabled = false, openConnectionId, onCloseConnection, onNotify, onCaseMutation, onDeviceUpload, beforeConnect, onConnectedLocationsChange }: DriveConnectProps) {
+export default function DriveConnect({ userId, returnTo, disabled = false, compact = false, openConnectionId, onCloseConnection, onNotify, onCaseMutation, onDeviceUpload, beforeConnect, onConnectedLocationsChange }: DriveConnectProps) {
   const [config, setConfig] = useState<Config | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
+  const locationsId = useId();
+  const [locationsExpanded, setLocationsExpanded] = useState<boolean | null>(null);
+  const showLocations = locationsExpanded ?? (!compact && connections.length === 0);
   useEffect(() => {
     onConnectedLocationsChange?.(connections.flatMap(connection => connection.status === "connected" && connection.caseId && connection.evidenceFolderId ? [{ id: connection.id, caseId: connection.caseId, evidenceFolderId: connection.evidenceFolderId }] : []));
   }, [connections, onConnectedLocationsChange]);
@@ -268,8 +272,14 @@ export default function DriveConnect({ userId, returnTo, disabled = false, openC
   const allVisibleSelected = visibleFiles.length > 0 && visibleFiles.every(item => selection.has(item.id));
   const currentFolder = trail[trail.length - 1];
 
-  return <section className={styles.section} aria-label="Add an evidence location">
-    <div className={styles.heading}><div><h3>Bring your evidence together</h3><p>Connect a cloud location or upload a folder from your device.</p></div><span className={styles.access}><LockKeyhole size={13} /> Cloud access is read-only</span></div>
+  return <section className={styles.section} aria-label="Evidence locations">
+    <button type="button" className={styles.locationToggle} aria-expanded={showLocations} aria-controls={locationsId} onClick={() => setLocationsExpanded(!showLocations)}>
+      <span className={styles.locationToggleIcon}><Cloud size={20} aria-hidden="true" /></span>
+      <span><strong>{connections.length ? "Manage locations" : "Add a location"}</strong><small>{connections.length ? `${connections.length} saved ${connections.length === 1 ? "location" : "locations"} · Connect another source or upload from your device` : "Connect cloud storage or upload files and folders from your device"}</small></span>
+      <ChevronRight className={styles.disclosureChevron} size={18} aria-hidden="true" />
+    </button>
+    <div id={locationsId} hidden={!showLocations} className={styles.sourceControls}>
+    <p className={styles.access}><LockKeyhole size={14} aria-hidden="true" />Cloud originals stay read-only. Imported files are your Harness Law copies.</p>
     <div className={styles.sources}>
       {(["google_drive", "onedrive"] as const).map(provider => {
         const capability = config?.providers.find(value => value.id === provider);
@@ -279,6 +289,7 @@ export default function DriveConnect({ userId, returnTo, disabled = false, openC
       <button type="button" className={styles.source} disabled={locked} onClick={() => openDevice("computer")}><ProviderIcon provider="computer" /><strong>Your computer</strong><span>Upload files or a folder</span><Plus size={15} className={styles.sourcePlus} /></button>
     </div>
     {connections.length > 0 && <div className={styles.locations}><span>Connected locations</span><div>{connections.map(connection => <button type="button" key={connection.id} disabled={locked} onClick={() => openCloud(connection)}><Cloud size={14} /><span>{connection.displayName || providerName(connection.provider)}</span>{connection.status === "pending" ? <small>Finish setup</small> : connection.status === "reconnect_required" ? <small>Reconnect</small> : <ChevronRight size={13} />}</button>)}</div></div>}
+    </div>
     {error && !modal && <div className={styles.error} role="alert">{error}<button type="button" disabled={locked} onClick={() => { setError(""); void refresh().catch(cause => setError(messageOf(cause))); }}>Try again</button></div>}
     <dialog ref={dialog} className={styles.dialog} aria-labelledby="drive-dialog-title" onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) { const rect = event.currentTarget.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close(); } }}>
       {modal && <div className={styles.dialogInner}>

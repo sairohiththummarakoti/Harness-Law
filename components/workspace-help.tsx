@@ -30,7 +30,7 @@ const steps = [
 const questions = [
   {
     question: "Do I need to enter my intake details again?",
-    answer: "No. Your name and phone number carry over from intake to your profile, along with your professional field and role when provided. Edit these details in Your profile. Review & download uses the same saved information. There is no separate applicant worksheet to fill out. Country of residence, mailing address, and intended work are additional profile details that intake does not collect.",
+    answer: "No. Your name and phone number carry over from intake to your profile, along with your professional field and role when provided. Your profile shows saved details with an Edit control; only missing details need an answer. Overview shows progress, the EB-1A Guide manages criteria, and Evidence library manages files and locations. Review & download uses the same saved information. There is no separate applicant worksheet to fill out. Country of residence, mailing address, and intended work are additional profile details that intake does not collect.",
   },
   {
     question: "When will I see intake, and can I change it later?",

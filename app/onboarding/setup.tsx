@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, FileCheck2, FileText, FolderOpen, Loader2, Search, ShieldCheck, UserRound, X } from "lucide-react";
 import { CRITERIA, GUIDANCE_URL, type CaseState } from "@/lib/model";
-import { applyIntakeEdit, applyIntakeStep, getIntakeSteps, hasCompletedRequiredIntake, intakeAnswersFromCase, mergeIntakeStepAnswers, REQUIRED_INTAKE_STEPS, INTAKE_STEP_FIELDS, type IntakeAnswers, type IntakeStep } from "@/lib/intake";
+import { applyIntakeEdit, applyIntakeStep, getIntakeSteps, hasCompletedRequiredIntake, intakeAnswersForDisplay, mergeIntakeStepAnswers, REQUIRED_INTAKE_STEPS, INTAKE_STEP_FIELDS, type IntakeAnswers, type IntakeStep } from "@/lib/intake";
 import { INTAKE_STEP_LABELS, VISA_OPTIONS } from "@/lib/intake-catalog";
 import { BIRTH_COUNTRIES, CITIZENSHIP_OPTIONS, countryName } from "@/lib/countries";
 import { requestCase } from "@/lib/case-request";
@@ -104,7 +104,7 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
   currentAnswers.current = answers;
   intakeComplete.current = completed;
 
-  const answersFromCase = useCallback((state: CaseState) => intakeAnswersFromCase(state, initialName), [initialName]);
+  const answersFromCase = useCallback((state: CaseState) => intakeAnswersForDisplay(state, initialName), [initialName]);
   const adoptSaved = useCallback((state: CaseState, requestedStep?: IntakeStep) => {
     const saved = answersFromCase(state);
     setCaseState(state); savedAnswers.current = saved; setAnswers(saved);
