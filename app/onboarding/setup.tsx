@@ -15,7 +15,7 @@ import { EvidenceLibraryProvider } from "@/components/evidence-library-context";
 import { EvidenceRequestError, uploadEvidenceFile, readEvidenceFile } from "@/lib/evidence-client";
 import { accountGreeting } from "@/lib/account-greeting";
 
-type Choice = { value: string; label: string; description?: string };
+type Choice = { value: string; label: string; description?: string; availability?: string };
 const blankAnswers: IntakeAnswers = { fullName: "", phone: "", helpFor: "", visaType: "", birthCountry: "", birthCountryOther: "", citizenships: [], field: "", role: "", criteria: [], criteriaUnsure: false, majorAward: "", notes: "" };
 const headings: Record<IntakeStep, { title: string; description: string }> = {
   basics: { title: "Let’s start with you.", description: "A few details will help us shape your preparation around the right person." },
@@ -51,7 +51,7 @@ function Picker({ label, placeholder, options, selected, multiple = false, disab
         <div className={styles.pickerOptions} role="group" aria-label={label}>
           {filtered.map(option => <label key={option.value} className={`${styles.pickerOption} ${selected.includes(option.value) ? styles.pickerSelected : ""}`}>
             <input type={multiple ? "checkbox" : "radio"} name={optionId} checked={selected.includes(option.value)} onChange={() => choose(option.value)} disabled={disabled} />
-            <span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span>
+            <span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}{option.availability && <span className={styles.optionAvailability}>{option.availability}</span>}</span>
           </label>)}
           {!filtered.length && <p className={styles.noResults}>No matches. Try a different search.</p>}
         </div>
@@ -319,7 +319,7 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
         <div className={styles.stepHeading}><h1 ref={heading} tabIndex={-1}>{step === "basics" ? greeting : headings[step].title}</h1><p>{step === "basics" ? "Welcome to your workspace. Let’s start with a few details about the person you’re preparing for." : headings[step].description}</p></div>
         <details key={`import-${step}`} className={styles.documentImport}>
           <summary><FileText size={17} aria-hidden="true" /><span>Fill from documents <em>Optional</em></span><ChevronDown size={16} aria-hidden="true" /></summary>
-          <div className={styles.importBody}><FileFormImport contextKey={`${accountId}:${caseState.id}:${step}`} fields={intakeImportFields(step)} values={{ ...answers }} disabled={blocked || sessionExpired} saveNote={`Only answers on this step are filled. Review them, then choose ${saveAction} to save this step.`} onApply={values => setAnswers(current => applyIntakeImportPatch(current, step, values))} /></div>
+          <div className={styles.importBody}><FileFormImport compact={false} contextKey={`${accountId}:${caseState.id}:${step}`} fields={intakeImportFields(step)} values={{ ...answers }} disabled={blocked || sessionExpired} saveNote={`Only answers on this step are filled. Review them, then choose ${saveAction} to save this step.`} onApply={values => setAnswers(current => applyIntakeImportPatch(current, step, values))} /></div>
         </details>
         <fieldset className={styles.fields} disabled={saving}>
           <legend className={styles.srOnly}>{INTAKE_STEP_LABELS[step]}</legend>
@@ -329,7 +329,11 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
             <div className={styles.questionLabel}>I need immigration help for…</div>
             <div className={styles.twoOptions}>{([{ id: "myself", label: "Myself or my family" }, { id: "employees", label: "My employees" }] as const).map(option => <label key={option.id} className={`${styles.choice} ${answers.helpFor === option.id ? styles.selected : ""}`}><input type="radio" name="help-for" required checked={answers.helpFor === option.id} onChange={() => patch("helpFor", option.id)} /><span>{option.label}</span></label>)}</div>
           </>}
-          {step === "visa" && <><Picker key="visa-picker" label="Visa interest" placeholder="Select a visa or choose Not sure yet" options={VISA_OPTIONS.map(option => ({ value: option.id, label: option.label, description: option.description }))} selected={answers.visaType ? [answers.visaType] : []} disabled={saving} onChoose={value => { const option = VISA_OPTIONS.find(item => item.id === value); if (option) chooseVisa(option.id); }} />{answers.visaType && <p className={styles.helpText}>{VISA_OPTIONS.find(option => option.id === answers.visaType)?.description}</p>}</>}
+          {step === "visa" && <>
+            <p className={styles.visaScope}>Preparation tools are currently available for EB-1A. You can save another visa interest, but its preparation workflow is not available yet.</p>
+            <Picker key="visa-picker" label="Visa interest" placeholder="Select a visa or choose Not sure yet" options={VISA_OPTIONS.map(option => ({ value: option.id, label: option.label, description: option.description, availability: option.id === "eb1a" ? "Preparation workspace available" : "Save interest only" }))} selected={answers.visaType ? [answers.visaType] : []} disabled={saving} onChoose={value => { const option = VISA_OPTIONS.find(item => item.id === value); if (option) chooseVisa(option.id); }} />
+            {answers.visaType && <aside className={styles.visaSelectionNote} aria-live="polite"><strong>{answers.visaType === "eb1a" ? "Your EB-1A workspace is available." : "This choice saves your interest only."}</strong><p>{answers.visaType === "eb1a" ? "After intake, you can add evidence, explore criteria, and prepare your working draft." : "Continue to save your background and organize evidence. The case-building tools currently support EB-1A; choosing this interest does not create a preparation workflow for it."}</p></aside>}
+          </>}
           {step === "birth" && <>
             <Picker key="birth-picker" label="Country of birth" placeholder="Select your country of birth" options={BIRTH_COUNTRIES.map(country => ({ value: country.code, label: country.name }))} selected={answers.birthCountry ? [answers.birthCountry] : []} disabled={saving} onChoose={value => { patch("birthCountry", value); if (value !== "OTHER") patch("birthCountryOther", ""); }} />
             {answers.birthCountry === "OTHER" && <label className={styles.field}><span>Country or territory as recorded at birth</span><input required maxLength={200} value={answers.birthCountryOther} onChange={event => patch("birthCountryOther", event.target.value)} placeholder="Enter the country or territory" /></label>}

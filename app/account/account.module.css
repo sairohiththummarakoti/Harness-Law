@@ -2,7 +2,7 @@
 .accountPanel :is(a, button, input):focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 3px; }
 .navLink { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--brand-ink); font-size: 14px; font-weight: var(--type-label-weight); text-decoration: underline; text-underline-offset: 4px; }
 .userBadge { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; background: var(--ui-accent-soft); color: var(--brand-ink); border: 1px solid var(--ui-accent-line); padding: 7px 12px; border-radius: var(--ui-control-radius); font-size: 14px; font-weight: var(--type-label-weight); overflow-wrap: anywhere; }
-.card { background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: var(--ui-radius); padding: 20px; margin-bottom: 18px; box-shadow: var(--ui-shadow); }
+.card { background: var(--ui-surface); border: 1px solid var(--ui-line); border-radius: var(--ui-radius); padding: 20px; margin-bottom: 16px; box-shadow: var(--ui-shadow); }
 .card h2 { font-size: 22px; line-height: 1.3; letter-spacing: var(--type-heading-tracking); font-weight: var(--type-heading-weight); margin: 0 0 8px; color: var(--brand-ink); }
 .cardTitle { display: flex; align-items: center; gap: 10px; }
 .identityCard { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 16px; }
@@ -12,7 +12,7 @@
 .identityCopy strong { font-size: 18px; line-height: 1.4; font-weight: var(--type-label-weight); overflow-wrap: anywhere; }
 .identityEmail { color: var(--brand-muted); font-size: 14px; overflow-wrap: anywhere; }
 .sampleNote { grid-column: 1 / -1; border-top: 1px solid var(--ui-line); padding-top: 16px; color: var(--brand-muted); font-size: 14px; line-height: 1.6; }
-.cardDesc { color: var(--brand-muted); font-size: var(--type-subtitle-size); line-height: var(--type-subtitle-line-height); margin: 0 0 16px; font-family: var(--font-brand-accent); font-style: italic; font-weight: 400; letter-spacing: normal; }
+.cardDesc { color: var(--brand-muted); font-size: var(--type-body-size); line-height: var(--type-body-line-height); margin: 0 0 16px; font-family: var(--font-brand-sans); font-style: normal; font-weight: 400; letter-spacing: normal; }
 .card form { display: grid; gap: 16px; }
 .card label { display: grid; gap: 8px; color: var(--brand-ink); font-size: 14px; font-weight: var(--type-label-weight); }
 .card input { width: 100%; min-height: 46px; padding: 10px 13px; border: 1px solid var(--ui-line-strong); border-radius: var(--ui-control-radius); color: var(--brand-ink); background: var(--ui-surface); font: inherit; font-size: 16px; font-weight: 400; }
@@ -33,4 +33,4 @@
 .signOutCard p { margin: 4px 0 0; color: var(--brand-muted); font-size: 14px; line-height: 1.6; }
 .btnSignOut { min-height: 44px; padding: 10px 18px; border: 1px solid var(--ui-line-strong); background: var(--ui-surface); border-radius: var(--ui-control-radius); font: inherit; font-size: 14px; font-weight: var(--type-label-weight); color: var(--brand-ink); cursor: pointer; }
 .btnSignOut:hover { background: var(--ui-hover); }
-@media (max-width: 600px) { .card { padding: 22px; } .identityCard { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; } .identityCard .userBadge { grid-column: 2; justify-self: start; } .signOutCard { padding: 22px; align-items: flex-start; flex-direction: column; gap: 16px; } }
+@media (max-width: 600px) { .card { padding: 16px; } .identityCard { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; } .identityCard .userBadge { grid-column: 2; justify-self: start; } .signOutCard { padding: 16px; align-items: flex-start; flex-direction: column; gap: 16px; } }

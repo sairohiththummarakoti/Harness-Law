@@ -125,10 +125,10 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
     <header className={styles.cinematicHeader}>
       <div className={styles.cinematicNav}>
         <Brand prominent />
-        <nav className={styles.audienceNav} aria-label="Main navigation"><a href="#individuals">For individuals</a><a href="#businesses">For businesses</a><a href="#attorney-review">Attorneys</a></nav>
-        <div className={styles.cinematicActions}><a className={styles.navResource} href="#how-it-works">Resources</a><a className={styles.navResource} href="#about">About us</a><a className={styles.accountButton} href={accountHref}>{accountLabel}</a><button type="button" className={styles.cinematicMenuButton} aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="mobile-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
+        <nav className={styles.audienceNav} aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="#about">Features</a><a href="#faqs">FAQs</a></nav>
+        <div className={styles.cinematicActions}><a className={styles.accountButton} href={accountHref}>{accountLabel}</a><button type="button" className={styles.cinematicMenuButton} aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="mobile-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
       </div>
-      {menuOpen && <nav className={styles.cinematicMobileNav} id="mobile-navigation" aria-label="Mobile navigation"><a onClick={() => setMenuOpen(false)} href="#individuals">For individuals</a><a onClick={() => setMenuOpen(false)} href="#businesses">For businesses</a><a onClick={() => setMenuOpen(false)} href="#attorney-review">Attorneys</a><a onClick={() => setMenuOpen(false)} href="#how-it-works">Resources</a><a onClick={() => setMenuOpen(false)} href="#about">About us</a><a href={accountHref}>{accountLabel}</a></nav>}
+      {menuOpen && <nav className={styles.cinematicMobileNav} id="mobile-navigation" aria-label="Mobile navigation"><a onClick={() => setMenuOpen(false)} href="#how-it-works">How it works</a><a onClick={() => setMenuOpen(false)} href="#about">Features</a><a onClick={() => setMenuOpen(false)} href="#faqs">FAQs</a><a href={accountHref}>{accountLabel}</a></nav>}
     </header>
     <main id="main-content">
       <section className={styles.cinematicHero} aria-labelledby="hero-title">
@@ -137,8 +137,9 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
           <div className={styles.heroCopy}>
             <p className={styles.heroBadge}>A NEW PERSPECTIVE ON EB-1A PREPARATION</p>
             <h1 id="hero-title">Your talent.<br /><span>A new horizon.</span></h1>
-            <p className={styles.heroDescription}>You’ve built a career worth telling. Bring your achievements, evidence, and ambitions together and take a thoughtful next step.</p>
-            <div className={styles.heroLinks}><a className={styles.heroStartButton} href={workspaceHref}>Build with confidence</a></div>
+            <p className={styles.heroDescription}>Organize your evidence, develop your EB-1A case, and prepare a working draft for review.</p>
+            <div className={styles.heroLinks}><a className={styles.heroStartButton} href={workspaceHref} aria-label={signedIn ? "Build with confidence — open your workspace" : "Build with confidence — start EB-1A preparation"}>Build with confidence</a></div>
+            <p className={styles.heroActionNote}>{signedIn ? "Continue in your personal workspace." : "Start with a guided intake for your EB-1A preparation."}</p>
           </div>
         </div>
         <div className={styles.heroFoot}><a href="#individuals">Discover a clearer way to prepare <ChevronDown size={18} aria-hidden="true" /></a><span>YOUR EXPERIENCE. YOUR EVIDENCE. YOUR STORY.</span></div>
