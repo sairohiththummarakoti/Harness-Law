@@ -1,5 +1,4 @@
 import { Cloud, Files, FolderOpen, Link2, PencilLine, SearchCheck } from "lucide-react";
-import Link from "next/link";
 import { PublicProductPage, ProductCallout, ProductSection } from "@/components/public-product-page";
 import { publicPageMetadata } from "@/lib/seo";
 
@@ -30,7 +29,7 @@ export default function EvidenceOrganizerPage() {
       <p>A stored file is a source to review, not a verified claim. Check its contents against the statements in your draft and keep your profile details accurate. Uploading a file alone does not establish eligibility.</p>
     </ProductSection>
     <ProductCallout title="Make organization part of your preparation" href="/workspace?sample=1" label="Explore the sample">
-      <p>Try the library with fictional documents first, then bring your own material into a signed-in workspace. See <Link href="/how-it-works">how the full preparation flow works</Link> to connect evidence organization with intake, criterion sections, and a working draft for review.</p>
+      <p>Try the library with fictional documents first, then bring your own material into a signed-in workspace. See <a href="/how-it-works">how the full preparation flow works</a> to connect evidence organization with intake, criterion sections, and a working draft for review.</p>
     </ProductCallout>
   </PublicProductPage>;
 }

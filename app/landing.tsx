@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent } from "react";
-import Link from "next/link";
 import { BookOpen, Check, ChevronDown, FileText, FolderOpen, LayoutDashboard, Link2, ListChecks, LockKeyhole, Menu, PencilLine, ShieldCheck, UserRound, X } from "lucide-react";
 import styles from "./landing.module.css";
 import { BrandLogo } from "@/components/brand-logo";
@@ -16,15 +15,15 @@ const stages = [
 const questions: { id?: string; q: string; a: string }[] = [
   { id: "businesses", q: "Can I prepare an intake for an employee?", a: "Yes. Select “My employees” in the guided intake and enter the applicant’s background. Each account currently holds one applicant case. Dedicated employer dashboards and team access are not available yet." },
   { id: "attorney-review", q: "Can I work with an attorney?", a: "You can download a working draft to discuss with your own immigration attorney. Harness Law currently provides preparation tools; attorney engagement, invitations, and legal representation are not offered through this portal." },
-  { q: "What can I prepare with Harness Law?", a: "Harness Law currently supports EB-1A preparation. You can build your profile, select criteria, organize documents, write manual sections, assemble a working draft, and track items that need review. The guided intake can save other visa interests; the preparation tools currently support EB-1A." },
-  { q: "Do I need to know where to start?", a: "No. A guided intake asks about your visa plans, country of birth, citizenships, and work. If you choose EB-1A, you can select the criteria you think may apply or choose “I’m not sure yet.” Your answers save as you continue, and your selected criteria provide a starting point for an empty EB-1A workspace." },
+  { q: "What can I prepare with Harness Law?", a: "The intake supports O-1 and EB-1A visa plans. The preparation tools currently focus on EB-1A: build your profile, select criteria, organize documents, write manual sections, assemble a working draft, and track items that need review." },
+  { q: "Do I need to know where to start?", a: "No. Four required intake steps guide you through your profile, countries and citizenships, mailing address, and professional field. Your answers save as you continue and carry into your profile. Add evidence next or leave it for later, then explore the EB-1A Guide from your workspace." },
   { q: "Can I explore before creating a workspace?", a: "Yes. Open the fictional sample to try the workflow without signing in or sharing personal information. Maya Chen, the documents, and every claim in the sample are fictional and must not be used for filing." },
   { q: "How do I access my personal case?", a: "Sign in to open your personal workspace. Your case is saved to your signed-in account, separate from the fictional sample. You can return to continue your preparation; the workspace shows whether your latest changes have been saved." },
   { q: "Does Harness Law provide legal advice or file my petition?", a: "No. This is a preparation workspace, not legal advice, a determination of eligibility, or an attorney service. Live AI drafting, document extraction, official form assembly, and petition filing are not connected. A qualified immigration attorney can advise you on your individual circumstances." },
 ];
 
 function Brand({ prominent = false }: { prominent?: boolean }) {
-  return <Link className={`${styles.brand} ${prominent ? styles.headerBrand : ""}`} href="/" aria-label="Harness Law home"><BrandLogo inverse /></Link>;
+  return <a className={`${styles.brand} ${prominent ? styles.headerBrand : ""}`} href="/" aria-label="Harness Law home"><BrandLogo inverse /></a>;
 }
 
 function ProductPreview() {

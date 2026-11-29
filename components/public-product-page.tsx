@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import Link from "next/link";
 import { BrandLogo } from "@/components/brand-logo";
 import styles from "./public-product-page.module.css";
 
@@ -18,12 +17,12 @@ export function PublicProductPage({ activePage, eyebrow, title, accent, intro, c
     <a className={styles.skipLink} href="#main-content">Skip to content</a>
     <header className={styles.header}>
       <div className={styles.headerInner}>
-        <Link href="/" className={styles.brand} aria-label="Harness Law home"><BrandLogo inverse /></Link>
+        <a href="/" className={styles.brand} aria-label="Harness Law home"><BrandLogo inverse /></a>
         <nav aria-label="Main navigation" className={styles.navigation}>
-          <Link href="/how-it-works" aria-current={activePage === "how-it-works" ? "page" : undefined}>How it works</Link>
-          <Link href="/evidence-organizer" aria-current={activePage === "evidence-organizer" ? "page" : undefined}>Evidence organizer</Link>
+          <a href="/how-it-works" aria-current={activePage === "how-it-works" ? "page" : undefined}>How it works</a>
+          <a href="/evidence-organizer" aria-current={activePage === "evidence-organizer" ? "page" : undefined}>Evidence organizer</a>
         </nav>
-        <Link href="/signin" className={styles.signIn}>Sign in</Link>
+        <a href="/signin" className={styles.signIn}>Sign in</a>
       </div>
     </header>
     <main id="main-content">
@@ -32,15 +31,15 @@ export function PublicProductPage({ activePage, eyebrow, title, accent, intro, c
           <p className={styles.eyebrow}>{eyebrow}</p>
           <h1 id="page-title">{title}<span>{accent}</span></h1>
           <p className={styles.intro}>{intro}</p>
-          <div className={styles.heroActions}><Link href="/signup" className={styles.primaryButton}>Build with confidence</Link><Link href="/workspace?sample=1" className={styles.sampleLink}>Explore the fictional sample</Link></div>
+          <div className={styles.heroActions}><a href="/signup" className={styles.primaryButton}>Build with confidence</a><a href="/workspace?sample=1" className={styles.sampleLink}>Explore the fictional sample</a></div>
         </div>
       </section>
       <div className={styles.content}>{children}</div>
     </main>
     <footer className={styles.footer}>
       <div className={styles.footerInner}>
-        <Link href="/" className={styles.brand} aria-label="Harness Law home"><BrandLogo inverse /></Link>
-        <nav aria-label="Footer navigation"><Link href="/how-it-works">How it works</Link><Link href="/evidence-organizer">Evidence organizer</Link><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></nav>
+        <a href="/" className={styles.brand} aria-label="Harness Law home"><BrandLogo inverse /></a>
+        <nav aria-label="Footer navigation"><a href="/how-it-works">How it works</a><a href="/evidence-organizer">Evidence organizer</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
         <p>A preparation workspace. Not legal advice, an eligibility decision, or a filing service.</p>
       </div>
     </footer>
@@ -52,5 +51,5 @@ export function ProductSection({ title, icon: Icon, children }: { title: string;
 }
 
 export function ProductCallout({ title, children, href, label }: { title: string; children: ReactNode; href: string; label: string }) {
-  return <aside className={styles.callout}><div><h2>{title}</h2>{children}</div><Link href={href} className={styles.secondaryButton}>{label}</Link></aside>;
+  return <aside className={styles.callout}><div><h2>{title}</h2>{children}</div><a href={href} className={styles.secondaryButton}>{label}</a></aside>;
 }
