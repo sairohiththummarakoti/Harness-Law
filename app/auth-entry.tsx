@@ -21,18 +21,22 @@ export default function AuthEntry({ user, mode = "signup", googleEnabled = false
       <section className={styles.authContent} aria-labelledby="entry-title">
         <div className={styles.cardHeading}><h1 id="entry-title">{signingIn ? "Log in" : "Sign up"}</h1><a href={signingIn ? "/signup" : "/signin"}>{signingIn ? "Create an account" : "I have an account"}</a></div>
         <p className={styles.intro}>{signingIn ? "Welcome back. Continue your saved immigration intake and preparation." : "A few questions. A clearer starting point for your immigration journey."}</p>
-        <AuthForm mode={signingIn?"signin":"signup"} />
-        <div className={styles.providerDivider}><span>Or continue with OAuth</span></div>
-        {user && <div className={styles.signedIn}><Check size={18} /><span>Signed in {user.provider === "google" ? "with Google" : user.provider === "password" ? "with email" : "with ChatGPT"} as <strong>{user.displayName}</strong></span></div>}
         {user ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <a className={styles.primary} href="/onboarding">{signingIn ? "Continue to my portal" : "Let’s get started"}</a>
-            <form action="/api/auth/logout" method="post" target="_top" className={styles.switchAccount}><button type="submit">Use another account</button></form>
-          </div>
+          <>
+            <div className={styles.signedIn}><Check size={18} /><span>Signed in {user.provider === "google" ? "with Google" : user.provider === "password" ? "with email" : "with ChatGPT"} as <strong>{user.displayName}</strong></span></div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <a className={styles.primary} href="/onboarding">{signingIn ? "Continue to my portal" : "Let’s get started"}</a>
+              <form action="/api/auth/logout" method="post" target="_top" className={styles.switchAccount}><button type="submit">Use another account</button></form>
+            </div>
+          </>
         ) : (
-          <OAuthProviders googleEnabled={googleEnabled} />
+          <>
+            <AuthForm mode={signingIn ? "signin" : "signup"} />
+            <div className={styles.providerDivider}><span>Or continue with OAuth</span></div>
+            <OAuthProviders googleEnabled={googleEnabled} />
+          </>
         )}
-        <div className={styles.whatNext}><span>AFTER YOU SIGN UP</span><p>Tell us about your visa plans, your background, and the evidence you may have.</p><div><ShieldCheck size={17} /><span>Your progress is saved to your account.</span></div></div>
+        <div className={styles.whatNext}><span>{signingIn ? "YOUR SAVED WORKSPACE" : "AFTER YOU SIGN UP"}</span><p>{signingIn ? "Pick up where you left off with your visa intake, background, and evidence." : "Tell us about your visa plans, your background, and the evidence you may have."}</p><div><ShieldCheck size={17} /><span>Your progress is saved to your account.</span></div></div>
         <div className={styles.divider}><span>Take a look first</span></div>
         <a className={styles.sampleLink} href="/workspace?sample=1"><FolderOpen size={17} />Explore the EB-1A sample</a>
         <p className={styles.smallNote}>No account needed. All sample people and documents are fictional.</p>
