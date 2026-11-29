@@ -5,7 +5,7 @@
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .step { display: flex; flex-direction: column; min-width: 0; padding: 16px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-surface); box-shadow: var(--ui-shadow); }
 .stepTop { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.icon { display: grid; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; border-radius: var(--ui-control-radius); color: var(--brand-forest); background: var(--ui-accent-soft); }
+.icon { display: grid; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; border-radius: var(--ui-control-radius); color: var(--ui-icon-ink); background: var(--ui-icon-bg); }
 .stepNumber { display: none; }
 .step h3 { margin: 0; color: var(--brand-ink); font-size: var(--type-card-size); font-weight: var(--type-card-weight); line-height: 1.4; letter-spacing: var(--type-heading-tracking); }
 .step p { margin: 9px 0 15px; color: var(--brand-muted); font-size: 16px; line-height: var(--type-body-line-height); margin: 8px 0 16px; }
@@ -20,7 +20,7 @@
 .question summary::-webkit-details-marker { display: none; }
 .question summary::marker { content: ''; }
 .question summary:hover { background: var(--ui-hover); }
-.question summary svg { flex: 0 0 auto; color: var(--brand-forest); transition: transform .15s ease; }
+.question summary svg { flex: 0 0 auto; color: var(--ui-icon-ink); transition: transform .15s ease; }
 .question[open] summary svg { transform: rotate(180deg); }
 .question p { max-width: 920px; margin: 0; padding: 0 18px 18px; color: var(--brand-muted); font-size: 16px; line-height: var(--type-body-line-height); max-width: 68ch; }
 .cardAction:focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 4px; }

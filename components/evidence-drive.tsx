@@ -212,7 +212,7 @@ export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0,
         {view === "list" && <div className={styles.listHeading} aria-hidden="true"><span>Name</span><span>Status</span><span>Added</span><span>Size</span><span /></div>}
         {documents.map(document => <article className={styles.file} key={document.id}>
           <button type="button" className={styles.fileOpen} onClick={() => onOpen(document)}><span className={styles.fileIcon}><FileText size={22} aria-hidden="true" /><small>{document.kind}</small></span><span className={styles.fileName}><strong>{document.name}</strong><small>{searching || filter !== "all" ? folderPath(folders, document.folderId ?? null) : document.exhibit ? `${document.exhibit} · Version ${document.version}` : `Version ${document.version}`}</small></span></button>
-          <span className={`${styles.status} ${document.status === "ready" ? styles.ready : ""}`}>{document.sample ? "Fictional sample" : document.status === "ready" ? "Ready" : document.status === "rejected" ? "Rejected" : "Stored · unverified"}</span>
+          <span className={`${styles.status} ${document.status === "ready" ? styles.ready : document.status === "rejected" ? styles.rejected : ""}`}>{document.sample ? "Fictional sample" : document.status === "ready" ? "Ready" : document.status === "rejected" ? "Rejected" : "Stored · unverified"}</span>
           <span className={styles.date}>{dateLabel(document.uploadedAt)}</span><span className={styles.size}>{sizeLabel(document.bytes)}</span>{documentMenu(document)}
         </article>)}
       </section>}

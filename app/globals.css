@@ -18,6 +18,10 @@
   --ui-canvas: #f6f8f5; --ui-surface: #fff; --ui-surface-muted: #f2f5f1;
   --ui-line: #dce4dd; --ui-line-strong: #b7cabc; --ui-accent-soft: #edf4d8;
   --ui-accent-line: #bdcf8d; --ui-hover: #f0f5e9; --ui-focus: #26704c;
+  --ui-sage-bg: #edf4ee; --ui-sage-line: #c7dacb;
+  --ui-icon-bg: #dceadf; --ui-icon-ink: var(--brand-forest);
+  --ui-next-bg: #eef6d5; --ui-next-line: #73904b;
+  --ui-success-bg: #e5f2e8; --ui-success-line: #aacdb4; --ui-success-text: #236143;
   --ui-radius: 6px; --ui-control-radius: 4px; --ui-shadow: none;
   --ui-warning-bg: #fff8e9; --ui-warning-line: #e8d6ae; --ui-warning-text: #7e5b20;
   --ui-danger-bg: #fff4f1; --ui-danger-line: #e8c6bf; --ui-danger-text: #914b3e;
