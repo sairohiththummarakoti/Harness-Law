@@ -1,8 +1,8 @@
-const PAGES = new Set(['dashboard', 'profile', 'criteria', 'evidence', 'composition', 'draft', 'forms', 'review', 'account', 'settings', 'help']);
+const PAGES = new Set(['dashboard', 'profile', 'criteria', 'evidence', 'composition', 'draft', 'review', 'account', 'settings', 'help']);
 
 /** Keep old bookmarks useful while allowing only known workspace destinations. */
 export function normalizeWorkspacePage(value?: string | null): string {
-  const page = value === 'overview' ? 'dashboard' : value === 'facts' ? 'evidence' : value === 'final' ? 'review' : value;
+  const page = value === 'overview' ? 'dashboard' : value === 'facts' ? 'evidence' : value === 'final' || value === 'forms' ? 'review' : value;
   return page && (PAGES.has(page) || /^criterion:C(?:0[1-9]|10)$/.test(page)) ? page : 'dashboard';
 }
 

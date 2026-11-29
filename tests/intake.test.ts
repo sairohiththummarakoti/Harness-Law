@@ -307,6 +307,35 @@ test('editing a deferred intake preserves newer profile fields and still allows 
   assert.ok(caseSchema.safeParse(state).success);
 });
 
+test('saving optional background carries it to the profile before the remaining intake is finished', () => {
+  const input = answers();
+  let state = createEmptyCase();
+  for (const step of ['basics','visa','birth','citizenships','background'] as const) state = applyIntakeStep(state, step, input);
+  state = JSON.parse(JSON.stringify(state));
+  assert.equal(state.intake!.step, 'criteria');
+  assert.equal(state.intake!.completedAt, undefined);
+  assert.equal(state.professional.field, input.field);
+  assert.equal(state.professional.role, input.role);
+  assert.equal(state.profile.fullName, input.fullName);
+  assert.deepEqual(state.criteria, []);
+  assert.ok(caseSchema.safeParse(state).success);
+});
+
+test('replaying saved background preserves newer workspace values while applying an explicitly changed answer', () => {
+  const input = answers();
+  let state = createEmptyCase();
+  for (const step of ['basics','visa','birth','citizenships','background'] as const) state = applyIntakeStep(state, step, input);
+  state = applyAction(state, { type: 'professional', patch: { field: 'Newer workspace field', role: 'Newer workspace role' } });
+  const replayed = applyIntakeStep(state, 'background', input);
+  assert.equal(replayed.professional.field, 'Newer workspace field');
+  assert.equal(replayed.professional.role, 'Newer workspace role');
+  const changed = applyIntakeEdit(replayed, 'background', { ...input, field: 'Updated intake field' });
+  assert.equal(changed.professional.field, 'Updated intake field');
+  assert.equal(changed.professional.role, 'Newer workspace role');
+  assert.equal(changed.intake!.completedAt, undefined);
+  assert.ok(caseSchema.safeParse(changed).success);
+});
+
 test('revisiting the complete questionnaire saves one answer at a time without resetting evidence or completion history', () => {
   let state = throughReview();
   state.profile.phone = '+1 555 999 9999';

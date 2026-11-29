@@ -178,7 +178,7 @@ export function applyAction(state:CaseState,action:Action):CaseState {
     case 'profile':{
       const changed=Object.entries(action.patch).some(([k,v])=>k!=='confirmed'&&s.profile[k as keyof Profile]!==v);
       s.profile={...s.profile,...action.patch};
-      if(changed){markStale(s,s.criteria);s.forms.reviewed=false;activity(s,'Profile updated','Dependent draft sections and form fields need review.');}
+      if(changed){markStale(s,s.criteria);s.forms.reviewed=false;activity(s,'Profile updated','Dependent draft sections need review. Your applicant details are reused throughout the workspace.');}
       break;
     }
     case 'professional':s.professional={...s.professional,...action.patch};markStale(s,s.criteria);s.forms.reviewed=false;break;
@@ -299,8 +299,7 @@ export function getBlockers(s:CaseState):Blocker[]{
     if(omitted.length)out.push({id:'omitted',title:`${omitted.length} selected criteria omitted`,detail:`Working draft gaps: ${omitted.join(', ')}. Review their treatment before finalization.`,page:'composition'});
   }
   if(s.facts.some(f=>f.status==='unresolved'||f.status==='issue'))out.push({id:'facts',title:'Resolve outstanding facts',detail:'Open the relevant file in Evidence library to review its unconfirmed or conflicting details.',page:'evidence'});
-  if(!s.forms.reviewed)out.push({id:'forms',title:'Review form fields',detail:'Required field information must be reviewed before preparing an official form.',page:'forms'});
-  out.push({id:'official-forms',title:'Official form templates are not connected',detail:'This release provides a field worksheet. Current official templates and mappings must be validated before final filing output.',page:'forms'});
+  out.push({id:'official-forms',title:'Official form templates are not connected',detail:'Applicant details are reused from your profile. Current official templates and mappings must be validated before final filing output.',page:'review'});
   out.push({id:'final-service',title:'Final packet service is not connected',detail:'Download a clearly labeled working draft. Official form assembly, exhibit pagination, and immutable final-package approval are pending integration.',page:'final'});
   return out;
 }

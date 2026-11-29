@@ -7,8 +7,8 @@ const steps = [
   {
     page: "profile",
     icon: UserRound,
-    title: "Start with your profile",
-    description: "Add your personal details, professional background, and the story you want to tell. Review any answers you import before applying them.",
+    title: "Complete your profile",
+    description: "Your intake details are already filled in. Add any missing contact or professional details, and edit existing information in one place.",
     action: "Open your profile",
   },
   {
@@ -28,6 +28,10 @@ const steps = [
 ] as const;
 
 const questions = [
+  {
+    question: "Do I need to enter my intake details again?",
+    answer: "No. Your name and phone number carry over from intake to your profile, along with your professional field and role when provided. Edit these details in Your profile. Review & download uses the same saved information. There is no separate applicant worksheet to fill out. Country of residence, mailing address, and intended work are additional profile details that intake does not collect.",
+  },
   {
     question: "When will I see intake, and can I change it later?",
     answer: "On your first sign-in, complete the first four required intake steps. You can finish the optional questions later, then add evidence or choose Add evidence later to reach Overview. Future sign-ins return to your saved stage until setup is complete, then open your workspace. From Overview, choose Start intake, Continue intake, or Edit intake to follow the questionnaire and Add evidence flow again. Your saved answers and existing evidence stay in place.",
@@ -58,7 +62,7 @@ const questions = [
   },
   {
     question: "Is my downloaded draft a finished application?",
-    answer: "Downloads are working drafts for review. They can include missing evidence, unresolved questions, and unreviewed sections. Official form assembly, final packet generation, and filing are not available in this workspace. Use Working draft to review the text and Final review to see the remaining items.",
+    answer: "Downloads are working drafts for review. They can include missing evidence, unresolved questions, and unreviewed sections. Official form assembly, final packet generation, and filing are not available in this workspace. Use Case draft to edit the text and Review & download to see the remaining items.",
   },
   {
     question: "How do I return to my overview or sign out?",

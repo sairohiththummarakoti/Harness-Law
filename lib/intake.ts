@@ -163,6 +163,11 @@ export function applyIntakeStep(state: CaseState, step: IntakeStep, answers: Int
   // with old optional answers while synchronizing these first four questions.
   const next = step === 'citizenships' && !hasCompletedRequiredIntake(state)
     ? syncIntakeFields(state, merged, ['fullName', 'phone'])
+    // Save this optional answer into the workspace immediately, even if the
+    // remaining questions are deferred. Replaying an unchanged intake answer
+    // must not replace a more recent edit made in the professional profile.
+    : step === 'background'
+      ? syncIntakeFields(state, merged, (['field', 'role'] as const).filter(key => current[key] !== merged[key]))
     : structuredClone(state);
   const firstCompletedAt = firstCompletion(state);
   next.intake = { version: 1, step: nextStep, answers: merged, ...(firstCompletedAt ? { firstCompletedAt } : {}) };

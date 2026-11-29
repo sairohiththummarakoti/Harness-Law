@@ -11,6 +11,29 @@ test('sample and personal cases pass strict persistence schema',()=>{
   assert.equal(saveSchema.safeParse({state:{...createSampleCase(),ownerId:'attacker'},expectedRevision:0}).success,false);
   assert.equal(caseSchema.safeParse({...createSampleCase(),documents:[{id:'incomplete'}]}).success,false);
 });
+
+test('review tasks reuse profile confirmation without requiring the retired worksheet',()=>{
+  const state=createSampleCase();
+  state.forms.reviewed=false;
+  const originalForms=structuredClone(state.forms);
+  const blockers=getBlockers(state);
+  assert.ok(blockers.every(item=>item.id!=='forms'&&item.page!=='forms'));
+  assert.ok(blockers.some(item=>item.id==='official-forms'));
+  assert.deepEqual(state.forms,originalForms);
+  state.profile.confirmed=false;
+  assert.ok(getBlockers(state).some(item=>item.id==='profile'&&item.page==='profile'));
+});
+
+test('legacy worksheet values remain valid and are retained when profile information changes',()=>{
+  const state=createSampleCase();
+  state.forms.fullName='Earlier recorded name';
+  state.forms.address='Legacy worksheet address';
+  const next=applyAction(state,{type:'profile',patch:{fullName:'Updated profile name',confirmed:false}});
+  assert.equal(next.forms.fullName,'Earlier recorded name');
+  assert.equal(next.forms.address,'Legacy worksheet address');
+  assert.equal(caseSchema.safeParse(next).success,true);
+  assert.ok(getBlockers(next).every(item=>item.id!=='forms'));
+});
 test('material paragraph edit resets support and review without changing other criteria',()=>{
   const s=createSampleCase();const c08=s.runs.C08.result!;const other=structuredClone(s.runs.C06);
   const next=applyAction(s,{type:'edit_claim',target:'C08',claimId:c08.claims[0].id,text:'A materially changed numerical claim.'});

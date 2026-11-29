@@ -11,7 +11,7 @@ test('first steps follow incomplete work and stop recommending confirmed profile
   const progress = getWorkspaceProgress(state);
   assert.equal(progress.actions[0].page, 'evidence');
   assert.ok(progress.actions.every(action => action.id !== 'profile'));
-  assert.equal(progress.actions.length, 3);
+  assert.equal(progress.actions.length, 2);
 });
 
 test('sample counts separate drafting, human review and current evidence support', () => {
@@ -54,19 +54,19 @@ test('support requires current confirmed citations and is independent of human r
   assert.equal(getWorkspaceProgress(state).canCompose, true);
 });
 
-test('stale composition is recommended before fact and worksheet review', () => {
+test('stale composition is recommended before fact review without a duplicate worksheet step', () => {
   let state = createSampleCase();
   state.criteria = ['C08'];
   state = applyAction(state, { type: 'compose', criteria: ['C08'] });
   state.composition!.selected[0].revision--;
-  assert.deepEqual(getWorkspaceProgress(state).actions.map(action => action.id), ['composition', 'facts', 'forms']);
+  assert.deepEqual(getWorkspaceProgress(state).actions.map(action => action.id), ['composition', 'facts']);
 });
 
-test('completed preparation leads to review without reintroducing finished tasks', () => {
+test('completed preparation leads to review even when the retired worksheet is unreviewed', () => {
   let state = createSampleCase();
   state.criteria = ['C08'];
   state.facts.forEach(fact => { fact.status = 'confirmed'; });
-  state.forms.reviewed = true;
+  state.forms.reviewed = false;
   state = applyAction(state, { type: 'compose', criteria: ['C08'] });
   const progress = getWorkspaceProgress(state);
   assert.deepEqual(progress.actions.map(action => action.id), ['review']);

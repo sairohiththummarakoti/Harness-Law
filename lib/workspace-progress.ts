@@ -56,7 +56,6 @@ export function getWorkspaceProgress(state: CaseState) {
   }));
   if (canCompose && (!composition || compositionStale)) actions.push({ id: 'composition', title: composition ? 'Update your case draft' : 'Assemble your case draft', description: 'Choose the sections to include. Unreviewed or unsupported sections can be included with their status visible.', label: 'Choose sections', page: 'composition' });
   if (state.facts.some(fact => fact.status === 'unresolved' || fact.status === 'issue')) actions.push({ id: 'facts', title: 'Resolve outstanding facts', description: 'Compare the flagged information with its original evidence.', label: 'Review evidence', page: 'evidence' });
-  if (!state.forms.reviewed) actions.push({ id: 'forms', title: 'Review your applicant worksheet', description: 'Check the information collected for your application worksheet.', label: 'Review worksheet', page: 'forms' });
   if (!actions.length) actions.push({ id: 'review', title: 'Review and download your draft', description: 'See your preparation summary, any evidence gaps, and your current working draft.', label: 'Review & download', page: 'review' });
 
   return { actions: actions.slice(0, 3), counts, canCompose };
