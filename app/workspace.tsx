@@ -523,7 +523,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     const sources = state.documents.filter(document => document.associations.some(association => association.criterion === id && association.status === "confirmed")).length;
     const ready = criterionReady(state, id);
     const status = result?.stale ? "Update needed" : ready ? "Evidence and review complete" : result ? "Review needed" : "Not started";
-    return <button key={id} className="overview-section-row" onClick={() => navigate(`criterion:${id}`)} aria-label={`Open ${criterionDisplayName(id)}: ${status}`}><CriterionSymbol id={id} size={22} /><span className="overview-section-name"><strong>{criterionDisplayName(id)}</strong><small>{sources} {sources === 1 ? "source" : "sources"} · {result?.claims.length ? "Draft available" : "No draft yet"}</small></span><span className={`overview-section-status ${ready ? "complete" : ""}`}>{status}</span><ChevronRight size={17} aria-hidden="true" /></button>;
+    return <button key={id} className="overview-section-row" onClick={() => navigate(`criterion:${id}`)} aria-label={`${progress.actions[0]?.page === `criterion:${id}` ? "Next step. " : ""}Open ${criterionDisplayName(id)}: ${status}`}><CriterionSymbol id={id} size={22} /><span className="overview-section-name">{progress.actions[0]?.page === `criterion:${id}` && <span className="overview-next-badge">Next step</span>}<strong>{criterionDisplayName(id)}</strong><small>{sources} {sources === 1 ? "source" : "sources"} · {result?.claims.length ? "Draft available" : "No draft yet"}</small></span><span className={`overview-section-status ${ready ? "complete" : ""}`}>{status}</span><ChevronRight size={17} aria-hidden="true" /></button>;
   }
 
   function intakeCard() {
@@ -533,33 +533,31 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     const birthplace = intake?.answers.birthCountry === "OTHER" ? intake.answers.birthCountryOther : countryName(intake?.answers.birthCountry ?? "");
     const citizenships = intake?.answers.citizenships.map(countryName).filter(Boolean).join(", ");
     return <section className="overview-intake" aria-labelledby="overview-intake-title">
-      <div className="overview-intake-heading"><span className="overview-intake-symbol" aria-hidden="true"><FolderOpen size={20} /></span><h2 id="overview-intake-title">Your intake</h2><span className="overview-intake-state">{completed ? intake?.completedAt ? "Intake complete" : "Required details complete" : intake ? "In progress" : "Not started"}</span></div>
-      <p className="overview-intake-visa">{completed ? visa : "A little about you."}</p>
-      {completed ? <dl className="overview-intake-facts">
+      <div className="overview-intake-heading"><span className="overview-intake-symbol" aria-hidden="true"><FolderOpen size={20} /></span><h2 id="overview-intake-title">Your intake</h2><span className="overview-intake-state">{completed ? intake?.completedAt ? "Intake complete" : "Required details complete" : intake ? "In progress" : "Not started"}</span><a className="overview-intake-edit" href="/onboarding?edit=1"><PencilLine size={16} aria-hidden="true" />{completed ? "Edit intake" : intake ? "Continue intake" : "Start intake"}</a></div>
+      {completed ? <dl className="overview-intake-facts"><div><dt>Visa interest</dt><dd>{visa}</dd></div>
         <div><dt>Country of birth</dt><dd>{birthplace || "Not provided"}</dd></div>
         <div><dt>Citizenship</dt><dd>{citizenships || "Not provided"}</dd></div>
       </dl> : <p className="overview-intake-description">{intake ? "Your saved answers are here whenever you’re ready to continue." : "Add your background and immigration plans when you’re ready. You can update them here at any time."}</p>}
       {completed && intake?.answers.visaType !== "eb1a" && <p className="overview-intake-note">Your visa interest is recorded. This workspace provides EB-1A preparation tools.</p>}
-      <a className="overview-intake-edit" href="/onboarding?edit=1"><PencilLine size={16} aria-hidden="true" />{completed ? "Edit intake" : intake ? "Continue intake" : "Start intake"}</a>
     </section>;
   }
 
   function dashboard() {
     const showIntake = !isSample && caseLoaded;
-    const [nextAction, ...nextActions] = progress.actions;
+    const nextAction = progress.actions[0];
+    const shortcuts = [
+      { page: "profile", title: "Your profile", detail: "Your background and achievements", icon: UserRound },
+      { page: "evidence", title: "Evidence library", detail: "Files, folders and cloud locations", icon: FolderOpen },
+      { page: "criteria", title: "EB-1A Guide", detail: "Explore the USCIS criteria", icon: BookOpen },
+    ];
+    const additionalActions = progress.actions.filter(action => !shortcuts.some(item => item.page === action.page) && !action.page.startsWith("criterion:"));
     return <div className="overview-page">
       <header className="overview-welcome">
         <div><span className="eyebrow">OVERVIEW</span><h1>Welcome back, {firstName}.</h1><p>Let’s take the next step in your preparation.</p></div>
         <span className="overview-case-label">{isSample ? <BookOpen size={15} aria-hidden="true" /> : <LockKeyhole size={15} aria-hidden="true" />}{isSample ? "Fictional sample" : "Personal workspace"}</span>
       </header>
 
-      <div className="overview-summary">
-        <section className="overview-next" aria-labelledby="overview-next-step">
-          <div className="overview-next-label"><span aria-hidden="true"><ListChecks size={18} /></span><span>Your next step</span></div>
-          <h2 id="overview-next-step">{nextAction.title}</h2>
-          <p>{nextAction.description}</p>
-          <button className="button primary" onClick={() => navigate(nextAction.page)}>{nextAction.label}</button>
-        </section>
+      <div className={`overview-summary ${showIntake ? "has-intake" : ""}`}>
         <section className="overview-progress-summary" aria-label="Preparation progress">
           <h2>Your preparation</h2>
           <dl className="progress-metrics">
@@ -568,29 +566,33 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
             <div><dt>Sections reviewed</dt><dd>{progress.counts.reviewed} <small>/ {progress.counts.selected}</small></dd></div>
             <div><dt>Evidence supported</dt><dd>{progress.counts.supported} <small>/ {progress.counts.selected}</small></dd></div>
           </dl>
-          {showIntake && intakeCard()}
         </section>
+        {showIntake && intakeCard()}
       </div>
 
       <nav className="overview-shortcuts" aria-label="Your preparation">
-        {[{ page: "profile", title: "Your profile", detail: "Your background and achievements", icon: UserRound }, { page: "evidence", title: "Evidence library", detail: "Files, folders and cloud locations", icon: FolderOpen }, { page: "criteria", title: "EB-1A Guide", detail: "Explore the USCIS criteria", icon: BookOpen }].map(item => <button key={item.page} onClick={() => navigate(item.page)}><span className={"shortcut-icon " + item.page}><item.icon size={23} /></span><span><strong>{item.title}</strong><small>{item.detail}</small></span><ChevronRight size={18} /></button>)}
+        {shortcuts.map(item => {
+          const action = progress.actions.find(task => task.page === item.page);
+          const isNext = action?.id === nextAction?.id;
+          return <button key={item.page} className={isNext ? "is-next" : undefined} onClick={() => navigate(item.page)}><span className={"shortcut-icon " + item.page}><item.icon size={23} aria-hidden="true" /></span><span className="shortcut-copy">{isNext && <span className="overview-next-badge">Next step</span>}<strong>{item.title}</strong><small>{action?.description || item.detail}</small></span></button>;
+        })}
       </nav>
-      <section className="overview-sections" aria-labelledby="overview-sections-title">
+      {state.criteria.length > 0 && <section className="overview-sections" aria-labelledby="overview-sections-title">
         <div className="section-heading"><div><h2 id="overview-sections-title">Your selected sections</h2><p>Continue your work. Manage your selection in the EB-1A Guide.</p></div></div>
-        {state.criteria.length ? <div className="panel overview-section-list">{state.criteria.map(selectedSectionRow)}</div> : <div className="panel"><EmptyState icon={<ListChecks size={28} />} title="Choose where to begin" action={<button className="button primary" onClick={() => navigate("criteria")}>Choose criteria</button>}>Select the criteria that relate to your experience. You can revisit your selection at any time.</EmptyState></div>}
+        <div className="panel overview-section-list">{state.criteria.map(selectedSectionRow)}</div>
         <p className="footer-note"><ShieldCheck size={14} />Workspace progress reflects preparation, never the likelihood of approval.</p>
-      </section>
+      </section>}
 
-      <div className="overview-details">
-        {nextActions.length > 0 && <section className="panel overview-actions" aria-labelledby="overview-actions-title">
-          <div className="panel-header"><h2 id="overview-actions-title">Also needs attention</h2><span className="nav-count">{nextActions.length}</span></div>
-          <div className="task-list">{nextActions.map(task => <button className="task-row" key={task.title} onClick={() => navigate(task.page)}><span className="overview-task-icon" aria-hidden="true"><ListChecks size={18} /></span><span><strong>{task.title}</strong><small>{task.description}</small></span></button>)}</div>
+      {(additionalActions.length > 0 || state.activities.length > 0) && <div className={`overview-details ${additionalActions.length && state.activities.length ? "" : "activity-only"}`}>
+        {additionalActions.length > 0 && <section className="panel overview-actions" aria-labelledby="overview-actions-title">
+          <div className="panel-header"><h2 id="overview-actions-title">Next actions</h2><span className="nav-count">{additionalActions.length}</span></div>
+          <div className="task-list">{additionalActions.map(task => <button className="task-row" key={task.title} onClick={() => navigate(task.page)}><span className="overview-task-icon" aria-hidden="true"><ListChecks size={18} /></span><span>{task.id === nextAction?.id && <span className="overview-next-badge">Next step</span>}<strong>{task.title}</strong><small>{task.description}</small></span></button>)}</div>
         </section>}
-        <section className="panel overview-activity" aria-labelledby="overview-activity-title">
+        {state.activities.length > 0 && <section className="panel overview-activity" aria-labelledby="overview-activity-title">
           <div className="panel-header"><h2 id="overview-activity-title">Recent activity</h2><Clock3 size={18} aria-hidden="true" /></div>
-          <div className="activity-list">{state.activities.slice(0, 3).map(activity => <div className="activity-row" key={activity.id}><span className="activity-dot" aria-hidden="true" /><div><strong>{activity.title}</strong><p>{activity.detail}</p><small>{dateLabel(activity.at)}</small></div></div>)}{!state.activities.length && <div className="overview-activity-empty"><Clock3 size={24} aria-hidden="true" /><p>Your preparation milestones will appear here.</p></div>}</div>
-        </section>
-      </div>
+          <div className="activity-list">{state.activities.slice(0, 3).map(activity => <div className="activity-row" key={activity.id}><span className="activity-dot" aria-hidden="true" /><div><strong>{activity.title}</strong><p>{activity.detail}</p><small>{dateLabel(activity.at)}</small></div></div>)}</div>
+        </section>}
+      </div>}
 
     </div>;
   }
