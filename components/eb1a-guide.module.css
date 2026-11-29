@@ -6,9 +6,10 @@
 .selectionCount { flex-shrink: 0; padding: 7px 12px; border: 1px solid var(--ui-sage-line); border-radius: var(--ui-control-radius); background: var(--ui-sage-bg); color: var(--brand-ink); font-size: 14px; line-height: 1.5; font-weight: var(--type-label-weight); }
 .reviewGuide { overflow: hidden; margin: 18px 0 24px; border: 1px solid var(--ui-sage-line); border-radius: var(--ui-radius); background: var(--ui-surface); box-shadow: var(--ui-shadow); }
 .reviewGuide > summary, .otherEvidence > summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 52px; padding: 14px 18px; list-style: none; cursor: pointer; font-size: 16px; font-weight: var(--type-label-weight); }
-.reviewGuide > summary { color: var(--brand-forest); background: var(--ui-sage-bg); }
+.reviewGuide > summary { color: var(--ui-on-section); background: var(--ui-section-bg); }
 .reviewTitle { display: flex; align-items: center; gap: 12px; }
 .reviewTitle svg { flex-shrink: 0; color: var(--ui-icon-ink); }
+.reviewGuide > summary .reviewTitle svg { color: var(--brand-citrus); }
 .reviewBody { max-width: 900px; padding: 0 18px 18px; max-width: 68ch; }
 .reviewBody p { margin: 0 0 12px; color: var(--brand-muted); font-size: 16px; line-height: var(--type-body-line-height); }
 .sourceLinks { display: flex; flex-wrap: wrap; gap: 8px 20px; padding-top: 3px; }
@@ -61,6 +62,7 @@ details[open] > summary > .expandIcon { transform: rotate(45deg); }
 .contextButton:hover { border-color: var(--ui-accent-line); background: #e7f6b9; }
 .otherEvidence { margin-top: 20px; border: 1px solid var(--ui-line); border-radius: var(--ui-radius); background: var(--ui-surface); box-shadow: var(--ui-shadow); }
 .guide summary:focus-visible { outline: 3px solid var(--ui-focus); outline-offset: -3px; border-radius: var(--ui-control-radius); }
+.guide .reviewGuide > summary:focus-visible { outline-color: var(--brand-citrus); }
 .guide :is(a, button, input):focus-visible { outline: 3px solid var(--ui-focus); outline-offset: 3px; }
 @media (max-width: 1240px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }

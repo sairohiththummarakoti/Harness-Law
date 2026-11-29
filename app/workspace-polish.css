@@ -423,10 +423,8 @@ html:has(.app-shell) { min-width: 0; }
 }
 
 .overview-shortcuts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap: 16px; margin: 0; }
-.overview-shortcuts > button { display:flex; align-items:center; gap: 12px; min-width:0; padding: 16px; background:var(--ui-surface); border:1px solid var(--brand-line); border-radius:var(--ui-radius); box-shadow:var(--ui-shadow); text-align:left; color:var(--brand-ink); cursor:pointer; }
-.overview-shortcuts > button:hover { background:var(--ui-hover); border-color:var(--ui-line-strong); }
-.overview-shortcuts > button.is-next { border-color:var(--ui-next-line); background:var(--ui-next-bg); }
-.overview-shortcuts > button.is-next:hover { border-color:var(--brand-forest); background:#e4efbf; }
+.overview-shortcuts > button { display:flex; align-items:flex-start; gap: 12px; min-width:0; padding: 16px; background:var(--ui-sage-bg); border:1px solid var(--ui-sage-line); border-radius:var(--ui-radius); box-shadow:var(--ui-shadow); text-align:left; color:var(--brand-ink); cursor:pointer; }
+.overview-shortcuts > button:hover { background:var(--ui-icon-bg); border-color:var(--ui-icon-ink); }
 .overview-shortcuts .shortcut-copy { flex:1; min-width:0; overflow-wrap:anywhere; }
 .overview-shortcuts strong,.overview-shortcuts small { display:block; }
 .overview-shortcuts strong { font-size:16px; margin-bottom: 4px; font-weight: var(--type-card-weight); font-size: 1rem; line-height: 1.4; }
@@ -533,7 +531,24 @@ html:has(.app-shell) { min-width: 0; }
 .app-shell .overview-section-status.attention { color: var(--ui-warning-text); }
 .app-shell .overview-section-row.is-next { background: var(--ui-next-bg); box-shadow: inset 3px 0 var(--ui-next-line); }
 .app-shell .overview-section-row.is-next:hover { background: #e4efbf; }
-.app-shell .overview-shortcuts > button.is-next .shortcut-icon { background: var(--brand-forest); color: var(--brand-citrus); }
+.app-shell .overview-shortcuts .shortcut-icon { background: var(--brand-forest); color: var(--brand-citrus); }
 
 .app-shell .notice.error { background: var(--ui-danger-bg); border-color: var(--ui-danger-line); color: var(--ui-danger-text); }
 .app-shell .notice.error :is(strong, p) { color: var(--ui-danger-text); }
+
+/* Evergreen section bands and one consistent set of Overview cards. */
+.app-shell .panel-header { background: var(--ui-section-bg); color: var(--ui-on-section); border-color: var(--ui-section-bg); }
+.app-shell .panel-header :is(h2, h3, .link-button) { color: var(--ui-on-section); }
+.app-shell .panel-header :is(p, .field-help) { color: var(--ui-on-section-muted); }
+.app-shell .panel-header > svg { color: var(--brand-citrus); }
+.app-shell .panel-header :is(button, a):focus-visible,
+.app-shell .overview-summary :is(button, a):focus-visible { outline-color: var(--brand-citrus); }
+.app-shell .overview-summary { background: var(--ui-section-bg); border-color: var(--ui-section-bg); }
+.app-shell .overview-summary :is(.overview-progress-summary > h2, .overview-intake-heading h2, .overview-intake-facts dd, .overview-intake-edit) { color: var(--ui-on-section); }
+.app-shell .overview-summary :is(.progress-metrics dt, .progress-metrics dd small, .overview-intake-facts dt, .overview-intake-description) { color: var(--ui-on-section-muted); }
+.app-shell .overview-summary .progress-metrics dd { color: var(--brand-citrus); }
+.app-shell .overview-summary.has-intake > .overview-intake { border-color: #47735e; }
+.app-shell .overview-summary .overview-intake-edit:hover { color: var(--brand-citrus); }
+.app-shell .overview-shortcuts .shortcut-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 23px; margin-bottom: 6px; }
+.app-shell .overview-shortcuts .shortcut-title strong { margin: 0; }
+.app-shell .overview-shortcuts .overview-next-badge { margin: 0; font-size: 11px; flex-shrink: 0; }

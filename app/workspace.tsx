@@ -574,7 +574,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
         {shortcuts.map(item => {
           const action = progress.actions.find(task => task.page === item.page);
           const isNext = action?.id === nextAction?.id;
-          return <button key={item.page} className={isNext ? "is-next" : undefined} onClick={() => navigate(item.page)}><span className={"shortcut-icon " + item.page}><item.icon size={23} aria-hidden="true" /></span><span className="shortcut-copy">{isNext && <span className="overview-next-badge">Next step</span>}<strong>{item.title}</strong><small>{action?.description || item.detail}</small></span></button>;
+          return <button key={item.page} className={isNext ? "is-next" : undefined} onClick={() => navigate(item.page)}><span className={"shortcut-icon " + item.page}><item.icon size={23} aria-hidden="true" /></span><span className="shortcut-copy"><span className="shortcut-title"><strong>{item.title}</strong>{isNext && <span className="overview-next-badge">Next step</span>}</span><small>{action?.description || item.detail}</small></span></button>;
         })}
       </nav>
       {state.criteria.length > 0 && <section className="overview-sections" aria-labelledby="overview-sections-title">
