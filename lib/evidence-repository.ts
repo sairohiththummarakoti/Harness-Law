@@ -1,24 +1,25 @@
 import { env } from 'cloudflare:workers';
 import { getAppUser } from '@/app/auth';
 import { database } from '@/lib/api';
-import { createEvidenceRepository } from '@/lib/evidence-d1';
+import { createEvidenceObjectCatalog, createEvidenceRepository } from '@/lib/evidence-d1';
+import { createConfiguredEvidenceBlobStore } from '@/lib/evidence-blob-store';
 import type { EvidenceStorageDependencies } from '@/lib/evidence-storage';
+import { getAccountConsent, hasStorageConsent } from '@/lib/account-consent';
 
 export function evidenceStorageDependencies(): EvidenceStorageDependencies {
-  const bucket = env.BUCKET;
+  const db = database();
+  const repository = createEvidenceRepository(db);
   return {
     getUser: getAppUser,
-    ...createEvidenceRepository(database()),
-    store: bucket ? {
-      async putIfAbsent(key, bytes, metadata) {
-        const stored = await bucket.put(key, bytes, { onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: 'application/octet-stream' }, customMetadata: { ...metadata, status: 'quarantine' } });
-        if (!stored) {
-          const existing = await bucket.head(key);
-          if (!existing || existing.size !== bytes.byteLength || existing.customMetadata?.contentHash !== metadata.contentHash) throw new Error('Stored upload content did not match this retry.');
-        }
+    ...repository,
+    repository: {
+      ...repository.repository,
+      async readCase(ownerId) {
+        const state = await repository.repository.readCase(ownerId);
+        if (state) state.consent = hasStorageConsent(await getAccountConsent(db, ownerId));
+        return state;
       },
-      async get(key) { const object = await bucket.get(key); return object ? { body: object.body, size: object.size } : null; },
-      async delete(keys) { if (keys.length) await bucket.delete(keys); },
-    } : undefined,
+    },
+    store: createConfiguredEvidenceBlobStore(env as unknown as Record<string, unknown>, createEvidenceObjectCatalog(db)),
   };
 }

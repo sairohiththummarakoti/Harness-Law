@@ -49,6 +49,7 @@ export async function POST(request: Request) {
     }
 
     await db.prepare('DELETE FROM cases WHERE owner_id = ?').bind(user.userId).run();
+    await db.prepare('DELETE FROM account_storage_consents WHERE owner_id = ?').bind(user.userId).run();
     await db.prepare('DELETE FROM evidence_objects WHERE owner_id = ?').bind(user.userId).run();
     try {
       await db.prepare('DELETE FROM connected_drives WHERE user_id = ?').bind(user.userId).run();

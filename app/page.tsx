@@ -1,12 +1,16 @@
-import type { Metadata } from "next";
 import Landing from "./landing";
 import { getAppUser } from "./auth";
+import { publicPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "Harness Law — A clearer path for your talent",
-  description: "Bring your experience, evidence, and working draft together. A thoughtful workspace for EB-1A preparation.",
+export const metadata = {
+  ...publicPageMetadata({
+    title: "Harness Law | EB-1A Case Preparation",
+    description: "Build your EB-1A profile, organize evidence, and prepare an editable working draft in one workspace. Explore Harness Law and build with confidence.",
+    path: "/",
+  }),
+  verification: { google: "FKcLKHsjU9fLST3jOGkNMFsl4ugfTa231rh0MxRhcqY" },
 };
 
 export default async function Home() {

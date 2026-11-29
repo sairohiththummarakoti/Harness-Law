@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent } from "react";
-import Link from "next/link";
 import { BookOpen, Check, ChevronDown, FileText, FolderOpen, LayoutDashboard, Link2, ListChecks, LockKeyhole, Menu, PencilLine, ShieldCheck, UserRound, X } from "lucide-react";
 import styles from "./landing.module.css";
 import { BrandLogo } from "@/components/brand-logo";
@@ -16,15 +15,15 @@ const stages = [
 const questions: { id?: string; q: string; a: string }[] = [
   { id: "businesses", q: "Can I prepare an intake for an employee?", a: "Yes. Select “My employees” in the guided intake and enter the applicant’s background. Each account currently holds one applicant case. Dedicated employer dashboards and team access are not available yet." },
   { id: "attorney-review", q: "Can I work with an attorney?", a: "You can download a working draft to discuss with your own immigration attorney. Harness Law currently provides preparation tools; attorney engagement, invitations, and legal representation are not offered through this portal." },
-  { q: "What can I prepare with Harness Law?", a: "Harness Law currently supports EB-1A preparation. You can build your profile, select criteria, organize documents, write manual sections, assemble a working draft, and track items that need review. The guided intake can save other visa interests; the preparation tools currently support EB-1A." },
-  { q: "Do I need to know where to start?", a: "No. A guided intake asks about your visa plans, country of birth, citizenships, and work. If you choose EB-1A, you can select the criteria you think may apply or choose “I’m not sure yet.” Your answers save as you continue, and your selected criteria provide a starting point for an empty EB-1A workspace." },
+  { q: "What can I prepare with Harness Law?", a: "The intake supports O-1 and EB-1A visa plans. The preparation tools currently focus on EB-1A: build your profile, select criteria, organize documents, write manual sections, assemble a working draft, and track items that need review." },
+  { q: "Do I need to know where to start?", a: "No. Four required intake steps guide you through your profile, countries and citizenships, mailing address, and professional field. Your answers save as you continue and carry into your profile. Add evidence next or leave it for later, then explore the EB-1A Guide from your workspace." },
   { q: "Can I explore before creating a workspace?", a: "Yes. Open the fictional sample to try the workflow without signing in or sharing personal information. Maya Chen, the documents, and every claim in the sample are fictional and must not be used for filing." },
   { q: "How do I access my personal case?", a: "Sign in to open your personal workspace. Your case is saved to your signed-in account, separate from the fictional sample. You can return to continue your preparation; the workspace shows whether your latest changes have been saved." },
   { q: "Does Harness Law provide legal advice or file my petition?", a: "No. This is a preparation workspace, not legal advice, a determination of eligibility, or an attorney service. Live AI drafting, document extraction, official form assembly, and petition filing are not connected. A qualified immigration attorney can advise you on your individual circumstances." },
 ];
 
 function Brand({ prominent = false }: { prominent?: boolean }) {
-  return <Link className={`${styles.brand} ${prominent ? styles.headerBrand : ""}`} href="/" aria-label="Harness Law home"><BrandLogo inverse /></Link>;
+  return <a className={`${styles.brand} ${prominent ? styles.headerBrand : ""}`} href="/" aria-label="Harness Law home"><BrandLogo inverse /></a>;
 }
 
 function ProductPreview() {
@@ -32,12 +31,12 @@ function ProductPreview() {
     <div className={styles.previewTopline}><span><span className={styles.statusDot} /> A place for the full picture</span><span>Fictional sample workspace</span></div>
     <div className={styles.productWindow} aria-label="Fictional workspace preview for Maya Chen">
       <aside className={styles.productSidebar} aria-hidden="true">
-        <div className={styles.productBrand}><BrandLogo /></div>
+        <div className={styles.productBrand}><BrandLogo inverse /></div>
         <div className={styles.samplePerson}><span>MC</span><div><strong>Maya Chen</strong><small>Fictional EB-1A case</small></div></div>
         <span className={styles.navCaption}>YOUR WORKSPACE</span>
         <div className={styles.mockNavActive}><LayoutDashboard size={16} /> Overview</div>
         <div className={styles.mockNav}><UserRound size={16} /> Your profile</div>
-        <div className={styles.mockNav}><ListChecks size={16} /> Your criteria</div>
+        <div className={styles.mockNav}><ListChecks size={16} /> EB-1A Guide</div>
         <div className={styles.mockNav}><FolderOpen size={16} /> Evidence library</div>
         <div className={styles.mockNav}><PencilLine size={16} /> Working draft</div>
         <div className={styles.sidebarFoot}><LockKeyhole size={16} /><span>Your story.<br />Your workspace.</span></div>
@@ -125,10 +124,10 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
     <header className={styles.cinematicHeader}>
       <div className={styles.cinematicNav}>
         <Brand prominent />
-        <nav className={styles.audienceNav} aria-label="Main navigation"><a href="#individuals">For individuals</a><a href="#businesses">For businesses</a><a href="#attorney-review">Attorneys</a></nav>
-        <div className={styles.cinematicActions}><a className={styles.navResource} href="#how-it-works">Resources</a><a className={styles.navResource} href="#about">About us</a><a className={styles.accountButton} href={accountHref}>{accountLabel}</a><button type="button" className={styles.cinematicMenuButton} aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="mobile-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
+        <nav className={styles.audienceNav} aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="#about">Features</a><a href="#faqs">FAQs</a></nav>
+        <div className={styles.cinematicActions}><a className={styles.accountButton} href={accountHref}>{accountLabel}</a><button type="button" className={styles.cinematicMenuButton} aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="mobile-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
       </div>
-      {menuOpen && <nav className={styles.cinematicMobileNav} id="mobile-navigation" aria-label="Mobile navigation"><a onClick={() => setMenuOpen(false)} href="#individuals">For individuals</a><a onClick={() => setMenuOpen(false)} href="#businesses">For businesses</a><a onClick={() => setMenuOpen(false)} href="#attorney-review">Attorneys</a><a onClick={() => setMenuOpen(false)} href="#how-it-works">Resources</a><a onClick={() => setMenuOpen(false)} href="#about">About us</a><a href={accountHref}>{accountLabel}</a></nav>}
+      {menuOpen && <nav className={styles.cinematicMobileNav} id="mobile-navigation" aria-label="Mobile navigation"><a onClick={() => setMenuOpen(false)} href="#how-it-works">How it works</a><a onClick={() => setMenuOpen(false)} href="#about">Features</a><a onClick={() => setMenuOpen(false)} href="#faqs">FAQs</a><a href={accountHref}>{accountLabel}</a></nav>}
     </header>
     <main id="main-content">
       <section className={styles.cinematicHero} aria-labelledby="hero-title">
@@ -137,8 +136,9 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
           <div className={styles.heroCopy}>
             <p className={styles.heroBadge}>A NEW PERSPECTIVE ON EB-1A PREPARATION</p>
             <h1 id="hero-title">Your talent.<br /><span>A new horizon.</span></h1>
-            <p className={styles.heroDescription}>You’ve built a career worth telling. Bring your achievements, evidence, and ambitions together and take a thoughtful next step.</p>
-            <div className={styles.heroLinks}><a className={styles.heroStartButton} href={workspaceHref}>Build with confidence</a></div>
+            <p className={styles.heroDescription}>Organize your evidence, develop your EB-1A case, and prepare a working draft for review.</p>
+            <div className={styles.heroLinks}><a className={styles.heroStartButton} href={workspaceHref} aria-label={signedIn ? "Build with confidence — open your workspace" : "Build with confidence — start EB-1A preparation"}>Build with confidence</a></div>
+            <p className={styles.heroActionNote}>{signedIn ? "Continue in your personal workspace." : "Start with a guided intake for your EB-1A preparation."}</p>
           </div>
         </div>
         <div className={styles.heroFoot}><a href="#individuals">Discover a clearer way to prepare <ChevronDown size={18} aria-hidden="true" /></a><span>YOUR EXPERIENCE. YOUR EVIDENCE. YOUR STORY.</span></div>
@@ -147,7 +147,7 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
       <section id="individuals" className={`${styles.container} ${styles.introduction}`} aria-labelledby="intro-title"><p className={styles.eyebrow}>YOUR NEXT CHAPTER, WITH MORE CLARITY</p><h2 id="intro-title">Big ambitions.<br /><span className={styles.editorialAccent}>One place to get organized.</span></h2><p>Preparing a talent visa case can mean connecting years of work. Harness Law gives your EB-1A preparation a home, from the first document to a carefully reviewed working draft.</p><div id="workspace" className={styles.workspaceShowcase}><ProductPreview /></div></section>
       <section id="how-it-works" className={`${styles.container} ${styles.walkthrough}`} aria-labelledby="walkthrough-title">
         <div className={styles.sectionHeading}><div><p className={styles.eyebrow}>FROM EXPERIENCE TO EVIDENCE</p><h2 id="walkthrough-title">Make your next step<br />a clear one.</h2></div><p>A flexible place to prepare.<br />{' '}Start where you are. Build as you go.</p></div>
-        <div className={styles.stageTabs} role="tablist" aria-label="Preparation stages">{stages.map((item, index) => <button key={item.title} ref={el => { tabRefs.current[index] = el; }} id={`stage-tab-${index}`} type="button" role="tab" aria-selected={stage === index} aria-controls="stage-panel" tabIndex={stage === index ? 0 : -1} onKeyDown={event => handleTabs(event, index)} onClick={() => setStage(index)} className={stage === index ? styles.selectedTab : undefined}>{item.title}</button>)}</div>
+        <div className={styles.stageTabs} role="tablist" aria-label="Preparation stages">{stages.map((item, index) => <button key={item.title} ref={el => { tabRefs.current[index] = el; }} id={`stage-tab-${index}`} type="button" role="tab" aria-selected={stage === index} aria-controls="stage-panel" tabIndex={stage === index ? 0 : -1} onKeyDown={event => handleTabs(event, index)} onClick={() => setStage(index)} className={stage === index ? styles.selectedTab : undefined}><item.icon size={19} aria-hidden="true" /><span>{item.title}</span></button>)}</div>
         <div id="stage-panel" role="tabpanel" aria-labelledby={`stage-tab-${stage}`} tabIndex={0} className={styles.stagePanel}><div className={styles.stageCopy}><span className={styles.stageIcon}><active.icon size={27} /></span><h3>{active.headline}</h3><p>{active.body}</p><span className={styles.stageNote}>{active.note}</span><a className={styles.textLink} href={workspaceHref}>{signedIn ? "Continue your preparation" : "Start your preparation"}</a></div><StagePreview stage={stage} /></div>
       </section>
       <section id="about" className={`${styles.container} ${styles.capabilities}`} aria-labelledby="capabilities-title"><div className={styles.capabilitiesIntro}><p className={styles.eyebrow}>THOUGHTFUL BY DESIGN</p><h2 id="capabilities-title">Your story has details.<br />Keep them connected.</h2><p>A workspace that makes room for the documents, decisions, and revisions behind your preparation.</p><a className={styles.secondaryButton} href="/workspace?sample=1">See it in the sample</a></div><div className={styles.capabilityRows}>
@@ -158,6 +158,6 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
       <section id="faqs" className={`${styles.container} ${styles.faqSection}`} aria-labelledby="faq-title"><div><p className={styles.eyebrow}>A FEW THINGS TO KNOW</p><h2 id="faq-title">A little more<br />{' '}clarity.</h2><p>Before you take the first step.</p></div><div className={styles.faqList}>{questions.map(item => <details key={item.q} id={item.id} className={styles.faq}><summary>{item.q}<ChevronDown size={20} aria-hidden="true" /></summary><p>{item.a}</p></details>)}</div></section>
       <section className={`${styles.container} ${styles.finalSection}`} aria-labelledby="final-title"><div className={styles.finalCta}><div><p className={styles.eyebrow}>THERE’S A STORY BEHIND YOUR WORK</p><h2 id="final-title">Give your next chapter<br />{' '}a thoughtful beginning.</h2><p>Start with what you know. Bring the rest together.</p></div><div className={styles.finalActions}><a className={styles.primaryButton} href={accountHref}>{accountLabel}</a><span>Your personal EB-1A workspace.</span></div></div></section>
     </main>
-    <footer className={`${styles.container} ${styles.footer}`}><div className={styles.footerTop}><Brand /><nav aria-label="Footer navigation"><a href="/privacy">Privacy</a><a href="#how-it-works">How it works</a><a href="/workspace?sample=1">Sample workspace</a><a href={accountHref}>{accountLabel}</a></nav></div><div className={styles.footerBottom}><span>© {new Date().getFullYear()} Harness Law</span><p>A preparation workspace. Not legal advice, an eligibility decision, or a filing service.</p></div></footer>
+    <footer className={`${styles.container} ${styles.footer}`}><div className={styles.footerTop}><Brand /><nav aria-label="Footer navigation"><a href="/privacy">Privacy</a><a href="/how-it-works">How it works</a><a href="/evidence-organizer">Evidence organizer</a><a href="/workspace?sample=1">Sample workspace</a><a href={accountHref}>{accountLabel}</a></nav></div><div className={styles.footerBottom}><span>© {new Date().getFullYear()} Harness Law</span><p>A preparation workspace. Not legal advice, an eligibility decision, or a filing service.</p></div></footer>
   </div>;
 }

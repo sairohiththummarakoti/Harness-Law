@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import type { CaseState, Evidence } from './model';
 import { createEmptyCase, createSampleCase } from './model';
+import { getAccountConsent, hasStorageConsent } from './account-consent';
 
 export function json(data:unknown,status=200){return Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
 export function database(){if(!env.DB)throw new Error('Case storage is not configured.');return env.DB;}
@@ -9,6 +10,7 @@ export async function readCase(ownerId:string):Promise<CaseRow|null>{return awai
 export function parseCase(row:CaseRow):CaseState {const state=JSON.parse(row.state_json) as CaseState;state.revision=row.revision;return state;}
 export async function initialCase(ownerId:string):Promise<CaseState>{
   const state=createEmptyCase();
+  state.consent=hasStorageConsent(await getAccountConsent(database(),ownerId));
   await database().prepare('INSERT OR IGNORE INTO cases (owner_id, case_id, revision, state_json, updated_at) VALUES (?, ?, ?, ?, ?)').bind(ownerId,state.id,0,JSON.stringify(state),state.updatedAt).run();
   const row=await readCase(ownerId);if(!row)throw new Error('Case could not be initialized.');return parseCase(row);
 }

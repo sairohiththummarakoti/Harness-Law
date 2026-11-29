@@ -1,4 +1,4 @@
-export const VISA_OPTIONS = [
+export const LEGACY_VISA_OPTIONS = [
   { id: 'eb1a', label: 'EB-1A', description: 'Extraordinary ability · green card' },
   { id: 'o1', label: 'O-1', description: 'Extraordinary ability or achievement · temporary work' },
   { id: 'eb2niw', label: 'EB-2 NIW', description: 'National interest waiver · green card' },
@@ -18,12 +18,30 @@ export const VISA_OPTIONS = [
   { id: 'unsure', label: 'I’m not sure yet', description: 'Save your background and explore your options' },
 ] as const;
 
-export type VisaType = typeof VISA_OPTIONS[number]['id'];
+export const VISA_OPTIONS = LEGACY_VISA_OPTIONS.filter(option => option.id === 'eb1a' || option.id === 'o1');
+export type VisaType = typeof LEGACY_VISA_OPTIONS[number]['id'];
 export const VISA_IDS = VISA_OPTIONS.map(option => option.id);
+export const LEGACY_VISA_IDS = LEGACY_VISA_OPTIONS.map(option => option.id);
 
 export const INTAKE_STEP_LABELS = {
+  profile: 'Your profile', countries: 'Countries & citizenship', address: 'Mailing address', field: 'Your field',
   basics: 'About you', visa: 'Your plans', birth: 'Country of birth',
   citizenships: 'Citizenship', background: 'Your work', criteria: 'Your experience', review: 'Review',
 } as const;
 
 export const E1_TREATY_URL = 'https://travel.state.gov/content/travel/en/us-visas/visa-information-resources/fees/treaty.html';
+
+// USCIS broad categories; subfields are practical examples, not an exhaustive official list.
+export const USCIS_FIELD_CATEGORIES = [
+  { id: 'sciences', label: 'Sciences', examples: ['Artificial intelligence & machine learning', 'Computer science & software engineering', 'Data science & statistics', 'Cybersecurity', 'Electrical & electronic engineering', 'Mechanical & civil engineering', 'Biomedical engineering', 'Medicine & clinical research', 'Biotechnology & genetics', 'Biology & life sciences', 'Chemistry & materials science', 'Physics & astronomy', 'Earth & environmental sciences', 'Mathematics', 'Social & behavioral sciences', 'Agriculture & food science'] },
+  { id: 'arts', label: 'Arts', examples: ['Visual & fine arts', 'Music & composition', 'Dance & choreography', 'Theater & performance', 'Literature & creative writing', 'Photography', 'Architecture', 'Fashion & textile design', 'Graphic & digital design', 'Culinary arts', 'Animation & interactive media'] },
+  { id: 'education', label: 'Education', examples: ['Teaching & pedagogy', 'Higher education', 'Educational research', 'Curriculum & instructional design', 'Educational leadership', 'Learning technology', 'Special education'] },
+  { id: 'business', label: 'Business', examples: ['Entrepreneurship & company leadership', 'Finance & investment', 'Economics', 'Management & strategy', 'Product management', 'Marketing & advertising', 'Operations & supply chain', 'Business analytics', 'Human resources & organizational development', 'Real estate & development'] },
+  { id: 'athletics', label: 'Athletics', examples: ['Professional or competitive sport', 'Coaching', 'Athletic training & performance', 'Sports science', 'Sport officiating'] },
+  { id: 'film-tv', label: 'Motion pictures & television', examples: ['Film or television acting', 'Directing & producing', 'Screenwriting', 'Cinematography', 'Film & television editing', 'Visual effects', 'Production design', 'Film & television sound'] },
+] as const;
+export function fieldCategories(visaType: string) {
+  return USCIS_FIELD_CATEGORIES.filter(category => visaType === 'o1' || category.id !== 'film-tv');
+}
+export const USCIS_EB1_URL = 'https://www.uscis.gov/working-in-the-united-states/permanent-workers/employment-based-immigration-first-preference-eb-1';
+export const USCIS_O1_URL = 'https://www.uscis.gov/working-in-the-united-states/temporary-workers/o-1-visa-individuals-with-extraordinary-ability-or-achievement';

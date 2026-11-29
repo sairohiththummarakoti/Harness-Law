@@ -1,115 +1,95 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, FileCheck2, FileText, FolderOpen, Loader2, Search, ShieldCheck, UserRound, X } from "lucide-react";
-import { CRITERIA, GUIDANCE_URL, type CaseState } from "@/lib/model";
-import { applyIntakeEdit, applyIntakeStep, getIntakeSteps, intakeAnswersFromCase, mergeIntakeStepAnswers, INTAKE_STEP_FIELDS, type IntakeAnswers, type IntakeStep } from "@/lib/intake";
-import { INTAKE_STEP_LABELS, VISA_OPTIONS } from "@/lib/intake-catalog";
-import { BIRTH_COUNTRIES, CITIZENSHIP_OPTIONS, countryName } from "@/lib/countries";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, FileCheck2, FolderOpen, Loader2, Search, ShieldCheck, UserRound, X } from "lucide-react";
+import { createEmptyCase, type CaseState } from "@/lib/model";
+import { applyIntakeStep, currentIntakeAnswers, currentIntakeStep, getIntakeSteps, INTAKE_STEP_FIELDS, type IntakeAnswers, type CurrentIntakeStep } from "@/lib/intake";
+import { fieldCategories, INTAKE_STEP_LABELS, VISA_OPTIONS, USCIS_EB1_URL, USCIS_O1_URL } from "@/lib/intake-catalog";
+import { BIRTH_COUNTRIES, CITIZENSHIP_OPTIONS, COUNTRIES, countryName } from "@/lib/countries";
 import { requestCase } from "@/lib/case-request";
-import { FileFormImport } from "@/components/file-form-import";
-import { applyIntakeImportPatch, intakeImportFields } from "@/lib/form-import-fields";
 import styles from "./setup.module.css";
 import { BrandLogo, BrandMark } from "@/components/brand-logo";
-import { EvidenceLibraryProvider } from "@/components/evidence-library-context";
-import { EvidenceRequestError, uploadEvidenceFile, readEvidenceFile } from "@/lib/evidence-client";
+import { accountGreeting } from "@/lib/account-greeting";
 
 type Choice = { value: string; label: string; description?: string };
-const blankAnswers: IntakeAnswers = { fullName: "", phone: "", helpFor: "", visaType: "", birthCountry: "", birthCountryOther: "", citizenships: [], field: "", role: "", criteria: [], criteriaUnsure: false, majorAward: "", notes: "" };
-const headings: Record<IntakeStep, { title: string; description: string }> = {
-  basics: { title: "Let’s start with you.", description: "A few details will help us shape your preparation around the right person." },
-  visa: { title: "Which visa are you considering?", description: "Choose the option you have in mind. It’s okay if you’re still exploring." },
-  birth: { title: "In what country were you born?", description: "Select your country of birth. We’ll ask about your citizenship separately." },
-  citizenships: { title: "What is your country of citizenship?", description: "Select every country you are a citizen of, including dual or multiple citizenships." },
-  background: { title: "Tell us about your work.", description: "Your field and role give context to your experience and the evidence you may collect." },
-  criteria: { title: "Which EB-1A criteria do you think you can support?", description: "Select all that may match your experience. Your selections help organize your evidence; they do not determine eligibility." },
-  review: { title: "Does everything look right?", description: "Review your answers before finishing. You can return and update them at any time." },
+const headings: Record<CurrentIntakeStep, { title: string; description: string }> = {
+  profile: { title: "Let’s start with you.", description: "Your personal details and visa plans, kept together in one place." },
+  countries: { title: "Where does your story begin?", description: "Your birthplace, where you live, and your citizenship are separate details." },
+  address: { title: "Where can you receive mail?", description: "Add your current mailing address. You can update it from your profile at any time." },
+  field: { title: "What is your field of expertise?", description: "Choose a broad category, then describe the specific work you do." },
 };
 const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
-const visaLabel = (value: string) => VISA_OPTIONS.find(option => option.id === value)?.label ?? "Not selected";
-const awardLabel = (value: string) => value === "yes" ? "Yes" : value === "no" ? "No" : value === "unsure" ? "Not sure yet" : "Not answered";
 
 function Picker({ label, placeholder, options, selected, multiple = false, disabled = false, onChoose }: { label: string; placeholder: string; options: Choice[]; selected: string[]; multiple?: boolean; disabled?: boolean; onChoose: (value: string) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const container = useRef<HTMLDivElement>(null);
   const summary = useRef<HTMLElement>(null);
   const searchId = useId();
   const optionId = useId();
   const chosen = options.filter(option => selected.includes(option.value));
   const filtered = options.filter(option => `${option.label} ${option.description ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && !container.current?.contains(event.target)) { setOpen(false); setQuery(""); }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("focusin", dismiss); };
+  }, [open]);
+  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   function choose(value: string) {
     onChoose(value);
     if (!multiple) { setOpen(false); setQuery(""); summary.current?.focus(); }
   }
-  return <div className={styles.picker}>
+  return <div className={styles.picker} ref={container}>
     <span className={styles.pickerLabel}>{label}</span>
-    <details open={open} onToggle={event => setOpen(event.currentTarget.open)} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setOpen(false); summary.current?.focus(); } }}>
-      <summary ref={summary} aria-disabled={disabled} aria-controls={optionId} onClick={event => { if (disabled) event.preventDefault(); }}><span>{chosen.length ? multiple ? `${chosen.length} selected` : chosen[0].label : placeholder}</span><ChevronDown size={20} aria-hidden="true" /></summary>
+    <details open={open} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setOpen(false); setQuery(""); summary.current?.focus(); } }}>
+      <summary ref={summary} aria-disabled={disabled} aria-controls={optionId} aria-expanded={open} onClick={event => { event.preventDefault(); if (!disabled) setOpen(value => !value); }}><span>{chosen.length ? multiple ? `${chosen.length} selected` : chosen[0].label : placeholder}</span><ChevronDown size={20} aria-hidden="true" /></summary>
       <div className={styles.pickerPanel} id={optionId}>
         <div className={styles.search}><Search size={18} aria-hidden="true" /><label className={styles.srOnly} htmlFor={searchId}>Search {label.toLowerCase()}</label><input id={searchId} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={`Search ${label.toLowerCase()}`} autoComplete="off" disabled={disabled} /></div>
         <div className={styles.pickerOptions} role="group" aria-label={label}>
-          {filtered.map(option => <label key={option.value} className={`${styles.pickerOption} ${selected.includes(option.value) ? styles.pickerSelected : ""}`}>
-            <input type={multiple ? "checkbox" : "radio"} name={optionId} checked={selected.includes(option.value)} onChange={() => choose(option.value)} disabled={disabled} />
+          {filtered.map(option => multiple ? <label key={option.value} className={`${styles.pickerOption} ${selected.includes(option.value) ? styles.pickerSelected : ""}`}>
+            <input type="checkbox" name={optionId} checked={selected.includes(option.value)} onChange={() => choose(option.value)} disabled={disabled} />
             <span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span>
-          </label>)}
+          </label> : <button key={option.value} type="button" className={`${styles.pickerOption} ${styles.pickerOptionButton} ${selected.includes(option.value) ? styles.pickerSelected : ""}`} aria-pressed={selected.includes(option.value)} onClick={() => choose(option.value)} disabled={disabled}>
+            <span className={styles.selectionIndicator} aria-hidden="true">{selected.includes(option.value) && <Check size={13} />}</span>
+            <span><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span>
+          </button>)}
           {!filtered.length && <p className={styles.noResults}>No matches. Try a different search.</p>}
         </div>
-        {multiple && <button className={styles.pickerDone} type="button" onClick={() => { setOpen(false); summary.current?.focus(); }}>Done selecting</button>}
+        {multiple && <button className={styles.pickerDone} type="button" onClick={() => { setOpen(false); setQuery(""); summary.current?.focus(); }}>Done selecting</button>}
       </div>
     </details>
     {multiple && chosen.length > 0 && <ul className={styles.chips} aria-label={`Selected ${label.toLowerCase()}`}>{chosen.map(option => <li key={option.value}><span>{option.label}</span><button type="button" disabled={disabled} aria-label={`Remove ${option.label}`} onClick={() => onChoose(option.value)}><X size={14} /></button></li>)}</ul>}
   </div>;
 }
 
-function summaryRows(answers: IntakeAnswers): { step: IntakeStep; label: string; value: string }[] {
-  const rows: { step: IntakeStep; label: string; value: string }[] = [
-    { step: "basics", label: "Name", value: answers.fullName || "Not added" },
-    { step: "basics", label: "Phone", value: answers.phone || "Not added" },
-    { step: "basics", label: "Immigration help for", value: answers.helpFor === "employees" ? "My employees" : answers.helpFor === "myself" ? "Myself or my family" : "Not selected" },
-    { step: "visa", label: "Visa interest", value: visaLabel(answers.visaType) },
-    { step: "birth", label: "Country of birth", value: answers.birthCountry === "OTHER" ? answers.birthCountryOther : countryName(answers.birthCountry) || "Not selected" },
-    { step: "citizenships", label: "Citizenship", value: answers.citizenships.map(countryName).join(", ") || "Not selected" },
-    { step: "background", label: "Professional field", value: answers.field || "Not added" },
-    { step: "background", label: "Current or recent role", value: answers.role || "Not added" },
-  ];
-  if (answers.visaType === "eb1a") rows.push(
-    { step: "criteria", label: "EB-1A criteria to explore", value: answers.criteriaUnsure ? "Not sure yet" : CRITERIA.filter(criterion => answers.criteria.includes(criterion.id)).map(criterion => criterion.title).join("; ") || "None selected" },
-    { step: "criteria", label: "Major international award", value: awardLabel(answers.majorAward) },
-  );
-  if (answers.notes) rows.push({ step: "review", label: "Additional context", value: answers.notes });
-  return rows;
-}
-
-export default function Onboarding({ initialName, initialEmail, signInPath, accountId, editMode = false }: { initialName: string; initialEmail: string; signInPath: string; accountId: string; editMode?: boolean }) {
+export default function Onboarding({ accountName, initialName, initialEmail, signInPath, accountId, editMode = false }: { accountName: string; initialName: string; initialEmail: string; signInPath: string; accountId: string; editMode?: boolean }) {
   const [caseState, setCaseState] = useState<CaseState | null>(null);
-  const [answers, setAnswers] = useState<IntakeAnswers>({ ...blankAnswers, fullName: initialName });
-  const [step, setStep] = useState<IntakeStep>("basics");
+  const [answers, setAnswers] = useState<IntakeAnswers>(() => currentIntakeAnswers(createEmptyCase(), initialName, initialEmail));
+  const [step, setStep] = useState<CurrentIntakeStep>("profile");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [sessionExpired, setSessionExpired] = useState(false);
   const [conflict, setConflict] = useState<CaseState | null>(null);
   const [conflictNeedsLoad, setConflictNeedsLoad] = useState(false);
-  const [completed, setCompleted] = useState(false);
   const saveInFlight = useRef(false);
-  const caseRef = useRef(caseState);
-  caseRef.current = caseState;
-  const heading = useRef<HTMLHeadingElement>(null);
   const savedAnswers = useRef<IntakeAnswers | null>(null);
   const currentAnswers = useRef(answers);
-  const intakeComplete = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   currentAnswers.current = answers;
-  intakeComplete.current = completed;
-
-  const answersFromCase = useCallback((state: CaseState) => intakeAnswersFromCase(state, initialName), [initialName]);
-  const adoptSaved = useCallback((state: CaseState) => {
+  const answersFromCase = useCallback((state: CaseState) => currentIntakeAnswers(state, initialName, initialEmail), [initialName, initialEmail]);
+  const adoptSaved = useCallback((state: CaseState, requestedStep?: CurrentIntakeStep) => {
     const saved = answersFromCase(state);
     setCaseState(state); savedAnswers.current = saved; setAnswers(saved);
-    const savedStep = state.intake?.step ?? "basics";
-    setStep(getIntakeSteps(saved.visaType).includes(savedStep) ? savedStep : "visa");
-    setCompleted(!!state.intake?.completedAt); setConflict(null); setConflictNeedsLoad(false);
-  }, [answersFromCase]);
-
+    const savedStep = currentIntakeStep(state);
+    const sequence = getIntakeSteps();
+    setStep(requestedStep && sequence.indexOf(requestedStep) <= sequence.indexOf(savedStep) ? requestedStep : editMode ? "profile" : savedStep);
+    setConflict(null); setConflictNeedsLoad(false);
+  }, [answersFromCase, editMode]);
   const loadCase = useCallback(async (signal?: AbortSignal) => {
     setLoading(true); setError(""); setSessionExpired(false);
     try {
@@ -120,249 +100,136 @@ export default function Onboarding({ initialName, initialEmail, signInPath, acco
         throw new Error(response.status === 401 ? "Your session changed or expired. Sign in to this account again to continue." : result.error || "We couldn’t open your saved answers. Please try again.");
       }
       adoptSaved({ ...result.state, revision: result.revision });
-    } catch (cause) {
-      if (signal?.aborted) return;
-      setError(cause instanceof Error ? cause.message : "We couldn’t open your saved answers. Please try again.");
-    } finally { if (!signal?.aborted) setLoading(false); }
+    } catch (cause) { if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "We couldn’t open your saved answers."); }
+    finally { if (!signal?.aborted) setLoading(false); }
   }, [accountId, adoptSaved]);
-
   useEffect(() => { const controller = new AbortController(); void loadCase(controller.signal); return () => controller.abort(); }, [loadCase]);
-  useEffect(() => {
-    if (!loading && caseState) { heading.current?.focus({ preventScroll: true }); window.scrollTo({ top: 0, behavior: "instant" }); }
-  }, [step, completed, loading, !!caseState]);
+  useEffect(() => { if (!loading && caseState) { heading.current?.focus({ preventScroll: true }); window.scrollTo({ top: 0, behavior: "instant" }); } }, [step, loading, !!caseState]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (intakeComplete.current || (!saveInFlight.current && (!savedAnswers.current || equal(currentAnswers.current, savedAnswers.current)))) return;
+      if (!saveInFlight.current && (!savedAnswers.current || equal(currentAnswers.current, savedAnswers.current))) return;
       event.preventDefault(); event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
   }, []);
-
-  function leaveIntake(event: MouseEvent<HTMLAnchorElement>) {
-    if (saveInFlight.current) event.preventDefault();
-    // The beforeunload guard protects unsaved answers; saved steps remain in the account.
-  }
   function patch<K extends keyof IntakeAnswers>(key: K, value: IntakeAnswers[K]) { setAnswers(current => ({ ...current, [key]: value })); }
-  function chooseVisa(value: IntakeAnswers["visaType"]) {
-    setAnswers(current => ({ ...current, visaType: value, ...(value !== "eb1a" ? { criteria: [], criteriaUnsure: false, majorAward: "" as const } : {}) }));
-  }
   function toggleCitizenship(value: string) {
     setAnswers(current => ({ ...current, citizenships: current.citizenships.includes(value) ? current.citizenships.filter(code => code !== value) : value === "STATELESS" ? [value] : [...current.citizenships.filter(code => code !== "STATELESS"), value] }));
   }
-  function toggleCriterion(value: string) {
-    setAnswers(current => ({ ...current, criteriaUnsure: false, criteria: current.criteria.includes(value) ? current.criteria.filter(code => code !== value) : [...current.criteria, value] }));
-  }
-  function editStep(value: IntakeStep) { if (saving || conflict || conflictNeedsLoad) return; setCompleted(false); setStep(value); setError(""); }
-
   async function loadLatestForComparison() {
-    setConflictNeedsLoad(true); setSessionExpired(false);
+    setConflictNeedsLoad(true);
     try {
       const response = await requestCase({ headers: { "X-Harness-Account": accountId } });
-      const result = response.data;
-      if (!response.ok || !result.state || result.revision === undefined) {
-        if (response.status === 401) setSessionExpired(true);
-        throw new Error(response.status === 401 ? "Sign in to this account again to compare saved answers. Your draft is still here." : "We couldn’t load the latest answers. Your draft is still here. Please retry.");
-      }
-      setConflict({ ...result.state, revision: result.revision }); setConflictNeedsLoad(false);
-      setError("Review the latest saved answers below before continuing.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "We couldn’t load the latest saved answers. Please retry."); }
+      if (!response.ok || !response.data.state || response.data.revision === undefined) throw new Error("We couldn’t load the latest answers. Your draft is still here.");
+      setConflict({ ...response.data.state, revision: response.data.revision }); setConflictNeedsLoad(false);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Please retry loading the latest answers."); }
   }
-
   async function saveStep(event?: FormEvent, latest?: CaseState) {
     event?.preventDefault();
     const base = latest ?? caseState;
     if (!base || saveInFlight.current || conflictNeedsLoad || (conflict && !latest)) return;
     saveInFlight.current = true; setSaving(true); setError(""); setSessionExpired(false);
-    const previousSaved = savedAnswers.current;
+    const previous = savedAnswers.current;
     try {
-      const updatingCompletedIntake = !!(base.intake?.completedAt || base.intake?.firstCompletedAt);
-      const updated = updatingCompletedIntake ? applyIntakeEdit(base, step, answers) : applyIntakeStep(base, step, answers);
+      const updated = applyIntakeStep(base, step, answers);
       const response = await requestCase({ method: "PUT", headers: { "Content-Type": "application/json", "X-Harness-Account": accountId }, body: JSON.stringify({ state: updated, expectedRevision: base.revision }) });
       const result = response.data;
       if (response.status === 409) {
-        if (result.state && result.revision !== undefined) setConflict({ ...result.state, revision: result.revision });
         setError("Your case changed in another window. Your draft is still here. Compare the saved answers before continuing.");
-        if (!result.state || result.revision === undefined) await loadLatestForComparison();
+        if (result.state && result.revision !== undefined) setConflict({ ...result.state, revision: result.revision }); else await loadLatestForComparison();
         return;
       }
       if (!response.ok || !result.state || result.revision === undefined) {
         if (response.status === 401) setSessionExpired(true);
-        throw new Error(response.status === 401 ? "Your session changed or expired. Sign in to this account again. Your draft stays in this window." : result.error || "We couldn’t save this answer. Your draft is still here. Please try again.");
+        throw new Error(result.error || "We couldn’t save your answers. Please try again.");
       }
       const acceptedState = { ...result.state, revision: result.revision };
       const accepted = answersFromCase(acceptedState);
-      setCaseState(acceptedState); setConflict(null); setConflictNeedsLoad(false); savedAnswers.current = accepted;
+      setCaseState(acceptedState); savedAnswers.current = accepted; setConflict(null); setConflictNeedsLoad(false);
+      if (step === "field" && acceptedState.intake?.completedAt) {
+        currentAnswers.current = accepted; setAnswers(accepted); saveInFlight.current = false;
+        window.location.assign(editMode ? "/evidence-setup?edit=1" : "/evidence-setup"); return;
+      }
       setAnswers(current => {
-        if (step === "review") return accepted;
-        let merged = { ...accepted };
-        const owns = INTAKE_STEP_FIELDS[step] as readonly (keyof IntakeAnswers)[];
+        const merged = { ...accepted };
         for (const key of Object.keys(current) as (keyof IntakeAnswers)[]) {
-          if (!owns.includes(key) && previousSaved && !equal(current[key], previousSaved[key])) Object.assign(merged, { [key]: current[key] });
+          if (!INTAKE_STEP_FIELDS[step].includes(key) && previous && !equal(current[key], previous[key])) Object.assign(merged, { [key]: current[key] });
         }
-        merged = mergeIntakeStepAnswers(merged, accepted, step);
-        if (merged.visaType !== "eb1a") { merged.criteria = []; merged.criteriaUnsure = false; merged.majorAward = ""; }
         return merged;
       });
-      setCompleted(!!acceptedState.intake?.completedAt);
-      if (acceptedState.intake?.completedAt && (updatingCompletedIntake || step === "review")) {
-        currentAnswers.current = accepted; intakeComplete.current = true; saveInFlight.current = false;
-        window.location.assign("/workspace?view=overview"); return;
-      } else if (updatingCompletedIntake) {
-        setStep(acceptedState.intake?.step ?? "review");
-        currentAnswers.current = accepted;
-        setAnswers(accepted);
-      } else if (step !== "review") {
-        const sequence = getIntakeSteps(accepted.visaType);
-        setStep(sequence[Math.min(sequence.indexOf(step) + 1, sequence.length - 1)]);
-      }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "We couldn’t save this answer. Your draft is still here. Please try again."); }
+      const sequence = getIntakeSteps(); setStep(sequence[Math.min(sequence.indexOf(step) + 1, sequence.length - 1)]);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "We couldn’t save your answers."); }
     finally { saveInFlight.current = false; setSaving(false); }
   }
+  const sequence = getIntakeSteps();
+  const position = sequence.indexOf(step);
+  const blocked = saving || !!conflict || conflictNeedsLoad || sessionExpired;
+  const hasChanges = !!savedAnswers.current && !equal(answers, savedAnswers.current);
+  const categories = fieldCategories(answers.visaType);
+  const selectedCategory = categories.find(category => category.id === answers.fieldCategory);
+  const conflictCanRetry = !!conflict && sequence.indexOf(step) <= sequence.indexOf(currentIntakeStep(conflict));
 
-  function recordEvidenceError(cause: unknown) {
-    if (cause instanceof EvidenceRequestError) {
-      if (cause.status === 401) setSessionExpired(true);
-      if (cause.status === 409) {
-        if (cause.state && cause.revision !== undefined) setConflict({ ...cause.state, revision: cause.revision });
-        else setConflictNeedsLoad(true);
-      }
-    }
-    setError(cause instanceof Error ? cause.message : "Your file could not be saved. Please retry.");
-  }
-  async function recheckSession() {
-    if (saveInFlight.current) return;
-    saveInFlight.current = true; setSaving(true);
-    try {
-      const response = await requestCase({ headers: { "X-Harness-Account": accountId } });
-      const result = response.data;
-      if (!response.ok || !result.state || result.revision === undefined) throw new EvidenceRequestError(result.error || "Sign in to the same account, then check again.", response.status);
-      setSessionExpired(false);
-      if (result.state.id !== caseRef.current?.id || result.revision !== caseRef.current.revision) {
-        setConflict({ ...result.state, revision: result.revision });
-        setError("Your saved case changed. Compare it below; your draft answers are still here.");
-      } else setError("");
-    } catch (cause) { recordEvidenceError(cause); }
-    finally { saveInFlight.current = false; setSaving(false); }
-  }
-  async function grantFileConsent() {
-    const base = caseRef.current;
-    if (!base || saveInFlight.current || conflict || conflictNeedsLoad || sessionExpired) throw new Error("Resolve the current save or session message before continuing.");
-    if (base.consent) return;
-    saveInFlight.current = true; setSaving(true); setError("");
-    try {
-      const response = await requestCase({ method: "PUT", headers: { "Content-Type": "application/json", "X-Harness-Account": accountId }, body: JSON.stringify({ state: { ...base, consent: true }, expectedRevision: base.revision }) });
-      const result = response.data;
-      if (!response.ok || !result.state || result.revision === undefined) throw new EvidenceRequestError(result.error || "Consent could not be saved. Please retry.", response.status, result.state, result.revision);
-      const accepted = { ...result.state, revision: result.revision };
-      caseRef.current = accepted; setCaseState(accepted);
-    } catch (cause) { recordEvidenceError(cause); throw cause; }
-    finally { saveInFlight.current = false; setSaving(false); }
-  }
-  async function retainIntakeFile(file: File, signal?: AbortSignal) {
-    if (signal?.aborted) throw new DOMException("Canceled", "AbortError");
-    const base = caseRef.current;
-    if (!base || saveInFlight.current || conflict || conflictNeedsLoad || sessionExpired) throw new Error("Resolve the current save or session message before uploading.");
-    if (!base.consent) throw new Error("Save file storage consent before uploading.");
-    saveInFlight.current = true; setSaving(true); setError("");
-    try {
-      const result = await uploadEvidenceFile(file, accountId, base);
-      if (caseRef.current?.id !== base.id) throw new Error("Your case changed. This upload stays with its original case.");
-      caseRef.current = result.state; setCaseState(result.state);
-      // Preserve unsaved answers and the current intake step.
-      return result.state.documents.find(document => document.objectId === result.document.objectId) ?? result.document;
-    } catch (cause) { recordEvidenceError(cause); throw cause; }
-    finally { saveInFlight.current = false; setSaving(false); }
-  }
-
-  const sequence = getIntakeSteps(answers.visaType);
-  const position = Math.max(sequence.indexOf(step), 0);
-  const blocked = saving || !!conflict || conflictNeedsLoad;
-  const conflictSteps = conflict ? getIntakeSteps(answersFromCase(conflict).visaType) : [];
-  const conflictCanRetry = !!conflict && conflictSteps.includes(step)
-    && conflictSteps.indexOf(step) <= conflictSteps.indexOf(conflict.intake?.step ?? "basics");
-  const hasDraftChanges = !!savedAnswers.current && !equal(answers, savedAnswers.current);
-  const savedReview = caseState ? answersFromCase(caseState) : answers;
-  const activeRows = summaryRows(step === "review" ? { ...savedReview, notes: answers.notes } : answers);
-  const updatingCompletedIntake = !!(caseState?.intake?.completedAt || caseState?.intake?.firstCompletedAt);
-  const isEB1A = answers.visaType === "eb1a";
-
-  return <EvidenceLibraryProvider value={{ documents: caseState?.documents ?? [], folders: caseState?.folders ?? [], mode: "personal", caseId: caseState?.id ?? "loading", accountId, consent: !!caseState?.consent, disabled: loading || blocked || sessionExpired, upload: retainIntakeFile, read: (document, signal) => readEvidenceFile(document, accountId, caseState?.id ?? "", signal), grantConsent: grantFileConsent }}><div className={styles.setup}>
+  return <div className={styles.setup}>
     <a className={styles.skipLink} href="#intake-form">Skip to intake</a>
     <main className={styles.main}>
       <section className={styles.content}>
-      <header className={styles.header}>
-        <a className={styles.brand} href="/workspace?view=overview" onClick={leaveIntake} aria-disabled={saving} aria-label="Harness Law overview"><BrandLogo /></a>
-        <a className={styles.headerBack} href="/workspace?view=overview" onClick={leaveIntake} aria-disabled={saving}><ArrowLeft size={16} aria-hidden="true" /><span>{editMode ? "Back to overview" : "Overview"}</span></a>
-      </header>
-      <div className={styles.contentInner} id="intake-form" tabIndex={-1}>
-      <div className={styles.progressHeader}><span>{completed || editMode ? "YOUR INTAKE" : "A LITTLE ABOUT YOU"}</span><span>{completed ? "Answers saved" : `Step ${position + 1} of ${sequence.length}`}</span></div>
-      <div className={styles.progressTrack} role="progressbar" aria-label="Intake progress" aria-valuemin={0} aria-valuemax={sequence.length} aria-valuenow={completed ? sequence.length : position + 1} aria-valuetext={completed ? "Intake complete" : `Step ${position + 1} of ${sequence.length}: ${INTAKE_STEP_LABELS[step]}`}>{sequence.map((item, index) => <span key={item} className={completed || index <= position ? styles.filledSegment : undefined} />)}</div>
-
-      {loading && <section className={styles.card}><div className={styles.loading} aria-live="polite"><Loader2 className={styles.spinner} size={28} /><h1>Getting your intake ready…</h1><p>We’ll pick up from your saved answers.</p></div></section>}
-      {!loading && !caseState && <section className={`${styles.card} ${styles.loadError}`}><h1>Let’s try that again.</h1><p role="alert">{error}</p>{sessionExpired ? <a className={styles.primary} href={signInPath} target="_top">Sign in to your account</a> : <button className={styles.primary} onClick={() => void loadCase()}>Retry loading your answers</button>}<a className={styles.quietLink} href="/">Back to home</a></section>}
-
-      {!loading && caseState && !completed && <form onSubmit={event => void saveStep(event)} className={styles.card}>
-        <div className={styles.cardTop}><span className={styles.sectionLabel}>{INTAKE_STEP_LABELS[step]}</span><span className={styles.savedLabel}>{!hasDraftChanges && <Check size={14} />}{saving ? "Saving…" : hasDraftChanges ? "Unsaved answers" : caseState.intake ? "Progress saved" : "Signed in"}</span></div>
-        <div className={styles.stepHeading}><h1 ref={heading} tabIndex={-1}>{headings[step].title}</h1><p>{headings[step].description}</p></div>
-        <details key={`import-${step}`} className={styles.documentImport}>
-          <summary><FileText size={17} aria-hidden="true" /><span>Fill from documents <em>Optional</em></span><ChevronDown size={16} aria-hidden="true" /></summary>
-          <div className={styles.importBody}><FileFormImport contextKey={`${accountId}:${caseState.id}:${step}`} fields={intakeImportFields(step)} values={{ ...answers }} disabled={blocked || sessionExpired} saveNote={`Only answers on this step are filled. Review them, then ${updatingCompletedIntake ? "Save changes" : "Next"} to save this step.`} onApply={values => setAnswers(current => applyIntakeImportPatch(current, step, values))} /></div>
-        </details>
-        <fieldset className={styles.fields} disabled={saving}>
-          <legend className={styles.srOnly}>{INTAKE_STEP_LABELS[step]}</legend>
-          {step === "basics" && <>
-            <label className={styles.field}><span>Full name</span><input name="full-name" autoComplete="name" required maxLength={500} value={answers.fullName} onChange={event => patch("fullName", event.target.value)} placeholder="Applicant’s full name" /><small>For you, a family member, or an employee.</small></label>
-            <label className={styles.field}><span>Phone number <em>Optional</em></span><input type="tel" name="phone" autoComplete="tel" maxLength={100} value={answers.phone} onChange={event => patch("phone", event.target.value)} placeholder="Include your country code" /></label>
-            <div className={styles.questionLabel}>I need immigration help for…</div>
-            <div className={styles.twoOptions}>{([{ id: "myself", label: "Myself or my family" }, { id: "employees", label: "My employees" }] as const).map(option => <label key={option.id} className={`${styles.choice} ${answers.helpFor === option.id ? styles.selected : ""}`}><input type="radio" name="help-for" required checked={answers.helpFor === option.id} onChange={() => patch("helpFor", option.id)} /><span>{option.label}</span></label>)}</div>
-          </>}
-          {step === "visa" && <><Picker key="visa-picker" label="Visa interest" placeholder="Select a visa or choose Not sure yet" options={VISA_OPTIONS.map(option => ({ value: option.id, label: option.label, description: option.description }))} selected={answers.visaType ? [answers.visaType] : []} disabled={saving} onChoose={value => { const option = VISA_OPTIONS.find(item => item.id === value); if (option) chooseVisa(option.id); }} />{answers.visaType && <p className={styles.helpText}>{VISA_OPTIONS.find(option => option.id === answers.visaType)?.description}</p>}</>}
-          {step === "birth" && <>
-            <Picker key="birth-picker" label="Country of birth" placeholder="Select your country of birth" options={BIRTH_COUNTRIES.map(country => ({ value: country.code, label: country.name }))} selected={answers.birthCountry ? [answers.birthCountry] : []} disabled={saving} onChoose={value => { patch("birthCountry", value); if (value !== "OTHER") patch("birthCountryOther", ""); }} />
-            {answers.birthCountry === "OTHER" && <label className={styles.field}><span>Country or territory as recorded at birth</span><input required maxLength={200} value={answers.birthCountryOther} onChange={event => patch("birthCountryOther", event.target.value)} placeholder="Enter the country or territory" /></label>}
-          </>}
-          {step === "citizenships" && <>
-            <Picker key="citizenships-picker" label="Citizenships" placeholder="Select countries" options={CITIZENSHIP_OPTIONS.map(country => ({ value: country.code, label: country.name }))} selected={answers.citizenships} multiple disabled={saving} onChoose={toggleCitizenship} />
-            <p className={styles.helpText}>Choose all that apply. If you have no citizenship, select “Stateless / no citizenship.”</p>
-            {answers.visaType === "e1" && <aside className={styles.guidance}><strong>A note about E-1 treaty traders</strong><p>E-1 generally requires nationality of a treaty country and qualifying international trade. Select all your citizenships, even if your country is not listed. You can continue and save your answers.</p><a href="https://travel.state.gov/content/travel/en/us-visas/visa-information-resources/fees/treaty.html" target="_blank" rel="noopener noreferrer">View the official E-1 treaty-country list and qualifications</a></aside>}
-          </>}
-          {step === "background" && <>
-            <label className={styles.field}><span>Professional field</span><input name="professional-field" autoComplete="off" list="professional-fields" required maxLength={500} value={answers.field} onChange={event => patch("field", event.target.value)} placeholder="e.g. Technology and engineering" /></label>
-            <datalist id="professional-fields"><option value="Science and research" /><option value="Technology and engineering" /><option value="Arts and creative work" /><option value="Business and entrepreneurship" /><option value="Education" /><option value="Athletics" /></datalist>
-            <label className={styles.field}><span>Current or most recent role</span><input name="professional-role" autoComplete="organization-title" required maxLength={500} value={answers.role} onChange={event => patch("role", event.target.value)} placeholder="e.g. Software engineer" /><small>If you’re studying, between roles, or applying for someone else, tell us that here.</small></label>
-          </>}
-          {step === "criteria" && <>
-            <Picker key="criteria-picker" label="EB-1A criteria" placeholder="Select the criteria that may apply" options={CRITERIA.map(criterion => ({ value: criterion.id, label: criterion.title, description: criterion.description }))} selected={answers.criteria} multiple disabled={saving} onChoose={toggleCriterion} />
-            <label className={styles.unsure}><input type="checkbox" checked={answers.criteriaUnsure} onChange={event => setAnswers(current => ({ ...current, criteriaUnsure: event.target.checked, ...(event.target.checked ? { criteria: [] } : {}) }))} /><span>I’m not sure which criteria apply yet</span></label>
-            <div className={styles.awardQuestion}><h2>Have you received a major, internationally recognized award?</h2><p>This is a separate evidence route, distinct from the ten criteria above.</p><div className={styles.awardOptions}>{([{ id: "yes", label: "Yes" }, { id: "no", label: "No" }, { id: "unsure", label: "Not sure" }] as const).map(option => <label key={option.id} className={`${styles.choice} ${answers.majorAward === option.id ? styles.selected : ""}`}><input type="radio" name="major-award" required checked={answers.majorAward === option.id} onChange={() => patch("majorAward", option.id)} /><span>{option.label}</span></label>)}</div></div>
-            <p className={styles.helpText}>You can continue while you’re still exploring. <a href={GUIDANCE_URL} target="_blank" rel="noopener noreferrer">Read the USCIS EB-1A guidance</a>.</p>
-          </>}
-          {step === "review" && <>
-            <dl className={styles.summary}>{activeRows.filter(row => row.step !== "review").map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd><button type="button" disabled={blocked} onClick={() => editStep(row.step)} aria-label={`Edit ${row.label.toLowerCase()}`}>Edit</button></div>)}</dl>
-            <label className={styles.field}><span>Anything else we should know? <em>Optional</em></span><textarea rows={4} maxLength={3000} value={answers.notes} onChange={event => patch("notes", event.target.value)} placeholder="Your plans, timeline, or questions you want to explore" /><small>{answers.notes.length.toLocaleString()} / 3,000 characters</small></label>
-            <p className={styles.factNote}><ShieldCheck size={18} /><span>Your answers personalize your preparation. Case facts and evidence still need review.</span></p>
-          </>}
-        </fieldset>
-        {error && <div className={styles.error} role="alert"><p>{error}</p>{sessionExpired && <><a href={signInPath} target="_blank" rel="noopener noreferrer">Sign in again (new tab)</a><p>Then return here. Use the same account and sign-in method.</p><button type="button" disabled={saving} onClick={() => void recheckSession()}>Check sign-in</button></>}{conflictNeedsLoad && <button type="button" disabled={saving} onClick={() => void loadLatestForComparison()}>Load latest saved answers</button>}</div>}
-        {conflict && <section className={styles.conflict} aria-label="Compare saved intake"><h2>Latest saved answers</h2><dl>{summaryRows(answersFromCase(conflict)).map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}</dl><p>{!conflictCanRetry ? "The saved visa choice or intake progress changed. Continue from the saved answers to answer the questions in the updated flow. Your draft remains above for you to copy before replacing it." : step === "review" ? "Finishing uses the saved answers above and the additional context you entered. Use saved answers to review them first, or finish with those answers." : "Your draft remains above. Retry saves only this question onto the latest case. Use saved answers replaces this window’s draft with the latest saved intake."}</p><div className={styles.conflictActions}><button type="button" className={styles.secondary} disabled={saving} onClick={() => { adoptSaved(conflict); setError(""); }}>Use saved answers</button>{conflictCanRetry && <button type="button" className={styles.primary} disabled={saving} onClick={() => void saveStep(undefined, conflict)}>{step === "review" ? "Finish with saved answers" : "Keep this answer and retry"}</button>}</div></section>}
-        <div className={styles.actions}><div className={styles.actionButtons}>{position > 0 && <button type="button" className={styles.back} disabled={blocked} onClick={() => editStep(sequence[position - 1])}><ArrowLeft size={16} aria-hidden="true" />Back</button>}<button type="submit" className={styles.primary} disabled={blocked}>{saving ? <><Loader2 className={styles.spinner} size={17} />Saving…</> : <>{updatingCompletedIntake ? "Save changes" : step === "review" ? "Finish intake" : "Next"}<ArrowRight size={17} aria-hidden="true" /></>}</button></div><a className={styles.laterLink} href="/workspace?view=overview" onClick={leaveIntake} aria-disabled={saving}>{updatingCompletedIntake ? "Cancel" : "Finish later"}</a></div>
-        <p className={styles.saveNote}>{updatingCompletedIntake ? "Saved changes return you to your overview." : "Each step saves when you choose Next. You can edit your intake from Overview."}</p>
-      </form>}
-
-      {!loading && caseState && completed && <section className={styles.card}>
-        <div className={styles.stepHeading}><h1 ref={heading} tabIndex={-1}>Your intake, at a glance.</h1><p>Your starting point, kept in one place. Edit any answer as your plans evolve.</p></div>
-        <dl className={styles.summary}>{summaryRows(answers).map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd><button type="button" onClick={() => editStep(row.step)} aria-label={`Edit ${row.label.toLowerCase()}`}>Edit</button></div>)}</dl>
-        {!isEB1A && <p className={styles.helpText}>Your {visaLabel(answers.visaType)} interest is saved. The preparation tools currently focus on EB-1A.</p>}
-        <div className={styles.completionActions}><a className={styles.primary} href="/workspace?view=overview" onClick={leaveIntake}>Back to overview<ArrowRight size={17} aria-hidden="true" /></a><button className={styles.back} type="button" onClick={() => editStep("review")}>Edit additional details</button></div>
-      </section>}
-      </div>
-      <footer className={styles.footer}><ShieldCheck size={15} aria-hidden="true" /><span>Private to your account{initialEmail && <span className={styles.accountEmail}> · {initialEmail}</span>}</span></footer>
+        <header className={styles.header}><span className={styles.brand}><BrandLogo /></span>{editMode && <a className={styles.headerBack} href="/workspace?view=overview" onClick={event => { if (saving) event.preventDefault(); }} aria-disabled={saving}><ArrowLeft size={16} /><span>Back to overview</span></a>}</header>
+        <div className={styles.contentInner} id="intake-form" tabIndex={-1}>
+          <div className={styles.progressHeader}><span>{editMode ? "YOUR INTAKE" : "A LITTLE ABOUT YOU"}</span><span>Step {position + 1} of 4</span></div>
+          <div className={styles.progressTrack} role="progressbar" aria-label="Intake progress" aria-valuemin={0} aria-valuemax={4} aria-valuenow={position + 1} aria-valuetext={`Step ${position + 1} of 4: ${INTAKE_STEP_LABELS[step]}`}>{sequence.map((item, index) => <span key={item} className={index <= position ? styles.filledSegment : undefined} />)}</div>
+          {loading && <section className={styles.loading} aria-live="polite"><Loader2 className={styles.spinner} size={28} /><h1>Getting your intake ready…</h1><p>We’ll pick up from your saved answers.</p></section>}
+          {!loading && !caseState && <section className={styles.loadError}><h1>Let’s try that again.</h1><p role="alert">{error}</p>{sessionExpired ? <a className={styles.primary} href={signInPath} target="_top">Sign in to your account</a> : <button className={styles.primary} onClick={() => void loadCase()}>Retry loading your answers</button>}</section>}
+          {!loading && caseState && <form onSubmit={event => void saveStep(event)} className={styles.card}>
+            <div className={styles.cardTop}><span className={styles.sectionLabel}>{INTAKE_STEP_LABELS[step]}</span><span className={styles.savedLabel}>{!hasChanges && <Check size={14} />}{saving ? "Saving…" : hasChanges ? "Unsaved answers" : caseState.intake ? "Progress saved" : "Signed in"}</span></div>
+            <div className={styles.stepHeading}><h1 ref={heading} tabIndex={-1}>{step === "profile" && !editMode ? accountGreeting(accountName) : headings[step].title}</h1><p>{headings[step].description}</p></div>
+            <fieldset className={styles.fields} disabled={blocked}>
+              <legend className={styles.srOnly}>{INTAKE_STEP_LABELS[step]}</legend>
+              {step === "profile" && <>
+                <h2 className={styles.formSection}>Personal details</h2>
+                <div className={styles.fieldGrid}>
+                  <label className={styles.field}><span>Full legal name</span><input autoComplete="name" required maxLength={500} value={answers.fullName} onChange={event => patch("fullName", event.target.value)} /></label>
+                  <label className={styles.field}><span>Preferred name <em>If different</em></span><input autoComplete="nickname" maxLength={500} value={answers.preferredName ?? ""} onChange={event => patch("preferredName", event.target.value)} /></label>
+                  <label className={styles.field}><span>Contact email</span><input type="email" autoComplete="email" required maxLength={500} value={answers.email ?? ""} onChange={event => patch("email", event.target.value)} /></label>
+                  <label className={styles.field}><span>Phone number</span><input type="tel" autoComplete="tel" required maxLength={100} value={answers.phone} onChange={event => patch("phone", event.target.value)} placeholder="Include country code" /></label>
+                </div>
+                <label className={styles.field}><span>Prior names <em>If applicable</em></span><input maxLength={50000} value={answers.priorNames ?? ""} onChange={event => patch("priorNames", event.target.value)} placeholder="Leave blank if you have no prior names" /></label>
+                <div className={styles.questionLabel}>I’m preparing for…</div>
+                <div className={styles.twoOptions}>{([{ id: "myself", label: "Myself or my family" }, { id: "employees", label: "My employees" }] as const).map(option => <label key={option.id} className={styles.choice}><input type="radio" name="help-for" required checked={answers.helpFor === option.id} onChange={() => patch("helpFor", option.id)} /><span>{option.label}</span></label>)}</div>
+                <div className={styles.questionLabel}>Visa interest</div>
+                <div className={styles.visaOptions}>{VISA_OPTIONS.map(option => <label key={option.id} className={`${styles.choice} ${styles.visaChoice} ${answers.visaType === option.id ? styles.selected : ""}`}><input type="radio" name="visa-interest" required checked={answers.visaType === option.id} onChange={() => patch("visaType", option.id)} /><span><strong>{option.label}</strong><small>{option.description}</small></span></label>)}</div>
+                {answers.visaType === "o1" && <p className={styles.helpText}>You can save your O-1 interest and organize evidence. Case drafting tools currently focus on EB-1A.</p>}
+              </>}
+              {step === "countries" && <>
+                <Picker label="Country of birth" placeholder="Select country of birth" options={BIRTH_COUNTRIES.map(country => ({ value: country.code, label: country.name }))} selected={answers.birthCountry ? [answers.birthCountry] : []} disabled={blocked} onChoose={value => setAnswers(current => ({ ...current, birthCountry: value, birthCountryOther: value === "OTHER" ? current.birthCountryOther : "" }))} />
+                {answers.birthCountry === "OTHER" && <label className={styles.field}><span>Country or territory as recorded at birth</span><input required maxLength={200} value={answers.birthCountryOther} onChange={event => patch("birthCountryOther", event.target.value)} /></label>}
+                <Picker label="Country of residence" placeholder="Select where you currently live" options={COUNTRIES.map(country => ({ value: country.code, label: country.name }))} selected={answers.residenceCountry ? [answers.residenceCountry] : []} disabled={blocked} onChoose={value => patch("residenceCountry", value)} />
+                <Picker label="Citizenships" placeholder="Select all citizenships" options={CITIZENSHIP_OPTIONS.map(country => ({ value: country.code, label: country.name }))} selected={answers.citizenships} multiple disabled={blocked} onChoose={toggleCitizenship} />
+                <p className={styles.helpText}>Choose every citizenship you hold. If you have none, select “Stateless / no citizenship.”</p>
+              </>}
+              {step === "address" && <>
+                <label className={styles.field}><span>Complete mailing address</span><textarea autoComplete="street-address" required rows={5} maxLength={50000} value={answers.address ?? ""} onChange={event => patch("address", event.target.value)} placeholder={"Street and apartment or unit, if applicable\nCity, state or province\nPostal code and country"} /><small>Include the address where you can reliably receive mail.</small></label>
+                <p className={styles.helpText}>Country of residence: <strong>{countryName(answers.residenceCountry ?? "")}</strong></p>
+              </>}
+              {step === "field" && <>
+                <Picker label="USCIS field category" placeholder="Select the closest category" options={categories.map(category => ({ value: category.id, label: category.label, description: answers.visaType === "o1" ? category.id === "arts" || category.id === "film-tv" ? "O-1B" : "O-1A" : undefined }))} selected={answers.fieldCategory ? [answers.fieldCategory] : []} disabled={blocked} onChoose={value => patch("fieldCategory", value)} />
+                {selectedCategory && <Picker label="Explore specializations" placeholder="Choose an example or enter your own below" options={selectedCategory.examples.map(value => ({ value, label: value }))} selected={[answers.field]} disabled={blocked} onChoose={value => patch("field", value)} />}
+                <label className={styles.field}><span>Your specific field of expertise</span><input required maxLength={500} value={answers.field} onChange={event => patch("field", event.target.value)} placeholder="e.g. Medical imaging and machine learning" /><small>Use your own description or refine an example above.</small></label>
+                <p className={styles.helpText}>Broad categories follow <a href={answers.visaType === "o1" ? USCIS_O1_URL : USCIS_EB1_URL} target="_blank" rel="noopener noreferrer">USCIS {answers.visaType === "o1" ? "O-1" : "EB-1A"} guidance</a>. Specializations are examples to help describe your work, not a USCIS occupation list or an eligibility decision.</p>
+              </>}
+            </fieldset>
+            {error && <div className={styles.error} role="alert"><p>{error}</p>{sessionExpired && <a href={signInPath} target="_top">Sign in again</a>}{conflictNeedsLoad && <button type="button" disabled={saving} onClick={() => void loadLatestForComparison()}>Load latest saved answers</button>}</div>}
+            {conflict && <section className={styles.conflict} aria-label="Compare saved intake"><h2>This case has newer answers</h2><dl>{INTAKE_STEP_FIELDS[step].map(key => <div key={key}><dt>{key.replace(/([A-Z])/g, " $1")}</dt><dd>{String(answersFromCase(conflict)[key] ?? "Not added")}</dd></div>)}</dl><p>Your draft remains above. Use the saved answers, or keep this step’s answers and retry. Other steps stay unchanged.</p><div className={styles.conflictActions}><button type="button" className={styles.secondary} onClick={() => { adoptSaved(conflict, step); setError(""); }}>Use saved answers</button>{conflictCanRetry && <button type="button" className={styles.primary} disabled={saving} onClick={() => void saveStep(undefined, conflict)}>Keep this step and retry</button>}</div></section>}
+            <div className={styles.actions}><div className={styles.actionButtons}>{position > 0 && <button type="button" className={styles.back} disabled={blocked} onClick={() => { setStep(sequence[position - 1]); setError(""); }}><ArrowLeft size={16} />Back</button>}<button type="submit" className={styles.primary} disabled={blocked}>{saving ? <><Loader2 className={styles.spinner} size={17} />Saving…</> : <>{step === "field" ? "Continue to evidence" : "Next"}<ArrowRight size={17} /></>}</button></div></div>
+            <p className={styles.saveNote}>All four steps are required. Each step saves when you choose Next. These details also update your profile.</p>
+          </form>}
+        </div>
+        <footer className={styles.footer}><ShieldCheck size={15} /><span>Private to your account{initialEmail && <span className={styles.accountEmail}> · {initialEmail}</span>}</span></footer>
       </section>
       <aside className={styles.journey} aria-label="Build with confidence">
         <div className={styles.journeyInner}>
           <div className={styles.journeyIntro}>
             <p className={styles.journeyEyebrow}>BUILD WITH CONFIDENCE</p>
-            <h2>{completed || step === "review" ? <>Ready for your<span>next step.</span></> : step === "background" || step === "criteria" ? <>Your experience.<span>A clearer story.</span></> : step === "visa" ? <>Your ambitions.<span>A direction.</span></> : <>Every detail.<span>Part of your story.</span></>}</h2>
+            <h2>{step === "field" ? <>Ready for your<span>next step.</span></> : step === "profile" ? <>Your experience.<span>A clearer story.</span></> : step === "countries" ? <>Your ambitions.<span>A direction.</span></> : <>Every detail.<span>Part of your story.</span></>}</h2>
             <p>A little context now. A more focused place to build, evaluate, and prepare your case.</p>
           </div>
           <div className={styles.illustration} aria-hidden="true">
@@ -386,5 +253,5 @@ export default function Onboarding({ initialName, initialEmail, signInPath, acco
         </div>
       </aside>
     </main>
-  </div></EvidenceLibraryProvider>;
+  </div>;
 }

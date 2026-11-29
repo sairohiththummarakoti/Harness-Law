@@ -1,14 +1,14 @@
 "use client";
 
-import { BookOpen, ChevronDown, ChevronRight, Fingerprint, FolderOpen, UserRound } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, FolderOpen, UserRound } from "lucide-react";
 import styles from "./workspace-help.module.css";
 
 const steps = [
   {
     page: "profile",
     icon: UserRound,
-    title: "Start with your profile",
-    description: "Add your personal details, professional background, and the story you want to tell. Review any answers you import before applying them.",
+    title: "Review your profile",
+    description: "Your personal intake answers carry into your profile. Review your identity and contact details, and update them here when something changes.",
     action: "Open your profile",
   },
   {
@@ -17,13 +17,6 @@ const steps = [
     title: "Organize your evidence",
     description: "Keep your documents together and connect them to relevant criteria. Uploaded files are stored privately; scanning and extraction are not available yet.",
     action: "Open evidence library",
-  },
-  {
-    page: "facts",
-    icon: Fingerprint,
-    title: "Check facts against sources",
-    description: "Review available facts, flag discrepancies, and leave uncertain details unresolved. The sample demonstrates this step; personal uploads do not generate source facts yet.",
-    action: "Open facts & sources",
   },
   {
     page: "composition",
@@ -36,12 +29,16 @@ const steps = [
 
 const questions = [
   {
-    question: "When will I see intake, and can I change it later?",
-    answer: "Intake opens automatically only on your first sign-in. You can finish it then or choose Finish later; future sign-ins take you to your workspace. On Overview, choose Start intake, Continue intake, or Edit intake to return to your saved answers. A valid change can be saved without repeating the other questions.",
+    question: "Do I need to enter my intake details again?",
+    answer: "No. Intake saves your personal details, countries, address, and field in one flow. Your personal details carry into Your profile and are reused in your preparation. To update your field of expertise or visa interest, choose Edit intake from Overview. There is no separate applicant worksheet.",
   },
   {
-    question: "Can I use the same file to fill different forms?",
-    answer: "Yes. Upload file saves your document privately to Evidence before reading it in your browser. Browse Evidence lets you select up to 20 saved files using checkboxes, even across folders. Use the selection count, Select all files here, or Clear selection to check your choices. Review the proposed answers before applying them; conflicting answers require your choice. Local form reading does not mark a source as scanned or verified.",
+    question: "When will I see intake, and can I change it later?",
+    answer: "Complete four required intake steps on your first sign-in: profile, countries, address, and field. Then add evidence, or continue and upload it later. Future sign-ins resume unfinished setup or open your workspace when setup is complete. Choose Edit intake from Overview to follow the questionnaire and Add evidence flow again. Your saved answers and existing evidence stay in place.",
+  },
+  {
+    question: "Where should I add my documents?",
+    answer: "Use Add evidence during setup or Evidence library in your workspace. Upload files or folders from your computer, or use an available cloud connection. Your documents stay in the library, where you can organize them and connect relevant sources to your case sections.",
   },
   {
     question: "Can I upload a whole folder?",
@@ -65,7 +62,7 @@ const questions = [
   },
   {
     question: "Is my downloaded draft a finished application?",
-    answer: "Downloads are working drafts for review. They can include missing evidence, unresolved questions, and unreviewed sections. Official form assembly, final packet generation, and filing are not available in this workspace. Use Working draft to review the text and Final review to see the remaining items.",
+    answer: "Downloads are working drafts for review. They can include missing evidence, unresolved questions, and unreviewed sections. Official form assembly, final packet generation, and filing are not available in this workspace. Use Case draft to edit the text and Review & download to see the remaining items.",
   },
   {
     question: "How do I return to my overview or sign out?",
