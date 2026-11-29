@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { getAppUser } from '../auth';
+import { getAppUser, requireAccountSetup } from '../auth';
 import Workspace from '../workspace';
 import { normalizeWorkspacePage } from '@/lib/workspace-navigation';
 import { env } from 'cloudflare:workers';
@@ -14,6 +14,7 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
   const [user, params] = await Promise.all([getAppUser(), searchParams]);
   const accountView = params.view === 'account';
   if (accountView && !user && params.sample !== '1') redirect('/signin');
+  if (user && params.sample !== '1' && !accountView) await requireAccountSetup(user);
   let accountFlow: AccountFlow = 'workspace';
   let flowUnavailable = false;
   if (user && params.sample !== '1') {

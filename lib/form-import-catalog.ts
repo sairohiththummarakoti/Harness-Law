@@ -1,6 +1,6 @@
 import { BIRTH_COUNTRIES, CITIZENSHIP_OPTIONS, COUNTRIES } from './countries.ts';
 import { CRITERIA } from './model.ts';
-import { VISA_OPTIONS } from './intake-catalog.ts';
+import { LEGACY_VISA_OPTIONS as VISA_OPTIONS } from './intake-catalog.ts';
 import { INTAKE_STEP_FIELDS, type IntakeStep } from './intake.ts';
 import type { ImportField } from './form-import.ts';
 

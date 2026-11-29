@@ -7,8 +7,8 @@ const steps = [
   {
     page: "profile",
     icon: UserRound,
-    title: "Complete your profile",
-    description: "Your intake details are already filled in. Add any missing contact or professional details, and edit existing information in one place.",
+    title: "Review your profile",
+    description: "Your intake answers carry into your profile. Review your contact and professional details, and edit them here as your preparation develops.",
     action: "Open your profile",
   },
   {
@@ -30,15 +30,15 @@ const steps = [
 const questions = [
   {
     question: "Do I need to enter my intake details again?",
-    answer: "No. Your name and phone number carry over from intake to your profile, along with your professional field and role when provided. Your profile shows saved details with an Edit control; only missing details need an answer. Overview shows progress, the EB-1A Guide manages criteria, and Evidence library manages files and locations. Review & download uses the same saved information. There is no separate applicant worksheet to fill out. Country of residence, mailing address, and intended work are additional profile details that intake does not collect.",
+    answer: "No. Intake saves your personal and professional details, countries, address, and field in one flow. Those answers carry into your profile and are reused in your preparation. Edit saved information from your profile or choose Edit intake from Overview; you do not need a separate applicant worksheet.",
   },
   {
     question: "When will I see intake, and can I change it later?",
-    answer: "On your first sign-in, complete the first four required intake steps. You can finish the optional questions later, then add evidence or choose Add evidence later to reach Overview. Future sign-ins return to your saved stage until setup is complete, then open your workspace. From Overview, choose Start intake, Continue intake, or Edit intake to follow the questionnaire and Add evidence flow again. Your saved answers and existing evidence stay in place.",
+    answer: "Complete four required intake steps on your first sign-in: profile, countries, address, and field. Then add evidence, or continue and upload it later. Future sign-ins resume unfinished setup or open your workspace when setup is complete. Choose Edit intake from Overview to follow the questionnaire and Add evidence flow again. Your saved answers and existing evidence stay in place.",
   },
   {
-    question: "Can I use the same file to fill different forms?",
-    answer: "Yes. Upload file saves your document privately to Evidence before reading it in your browser. Browse Evidence lets you select up to 20 saved files using checkboxes, even across folders. Use the selection count, Select all files here, or Clear selection to check your choices. Review the proposed answers before applying them; conflicting answers require your choice. Local form reading does not mark a source as scanned or verified.",
+    question: "Where should I add my documents?",
+    answer: "Use Add evidence during setup or Evidence library in your workspace. Upload files or folders from your computer, or use an available cloud connection. Your documents stay in the library, where you can organize them and connect relevant sources to your case sections.",
   },
   {
     question: "Can I upload a whole folder?",

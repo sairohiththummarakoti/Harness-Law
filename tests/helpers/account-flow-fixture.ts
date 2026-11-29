@@ -4,10 +4,10 @@ import { createEmptyCase, type CaseState } from '../../lib/model.ts';
 import { applyIntakeStep, type IntakeAnswers } from '../../lib/intake.ts';
 
 export const AT = '2026-11-26T12:00:00.000Z';
-export const CORE_ANSWERS: IntakeAnswers = { fullName: 'Alex Applicant', phone: '', helpFor: 'myself', visaType: 'eb1a', birthCountry: 'IN', birthCountryOther: '', citizenships: ['CA'], field: '', role: '', criteria: [], criteriaUnsure: false, majorAward: '', notes: '' };
+export const CORE_ANSWERS: IntakeAnswers = { fullName: 'Alex Applicant', phone: '+1 555 010 1234', helpFor: 'myself', visaType: 'eb1a', birthCountry: 'IN', birthCountryOther: '', citizenships: ['CA'], field: 'Medical imaging', fieldCategory: 'sciences', role: 'Researcher', preferredName: '', email: 'alex@example.test', residenceCountry: 'US', address: '1 Main St, Boston, MA 02110, United States', priorNames: '', organization: 'Research Institute', timeline: 'Researcher, 2020–present', achievements: 'Published research', intendedWork: 'Continue medical imaging research', criteria: [], criteriaUnsure: false, majorAward: '', notes: '' };
 export function coreCase() {
   let state = createEmptyCase();
-  for (const step of ['basics', 'visa', 'birth', 'citizenships'] as const) state = applyIntakeStep(state, step, CORE_ANSWERS);
+  for (const step of ['profile', 'countries', 'address', 'field'] as const) state = applyIntakeStep(state, step, CORE_ANSWERS);
   return state;
 }
 export function flowFixture(beforeMigration?: (db: DatabaseSync) => void) {

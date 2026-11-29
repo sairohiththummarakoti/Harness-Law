@@ -11,7 +11,7 @@ export const metadata = publicPageMetadata({
 export default function HowItWorksPage() {
   return <PublicProductPage activePage="how-it-works" eyebrow="HOW HARNESS LAW WORKS" title="Your EB-1A preparation." accent="A clear place to begin." intro="Bring your background, documents, and working draft into one preparation workspace. Harness Law helps you organize the work, keep your sources close, and return to the details that need your attention.">
     <ProductSection title="Start with a guided intake" icon={UserRound}>
-      <p>Sign in and answer a short questionnaire about the applicant and their preparation plans. Complete the required first four steps, then finish the remaining questions when you are ready. You can revisit your intake from Overview without starting a new case.</p>
+      <p>Complete four required steps: your profile, countries, address, and professional field. Your answers carry into your profile so you do not need to enter them again. You can revisit your intake from Overview without starting a new case.</p>
     </ProductSection>
     <ProductSection title="Bring your evidence together" icon={FolderOpen}>
       <p>Add files from your computer, upload a folder, or use an available cloud connection. You can also add evidence later. Give folders clear names so publications, recognition, professional history, and other materials are easy to find as your preparation develops.</p>

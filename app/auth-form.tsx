@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import styles from "./entry.module.css";
+import { STORAGE_CONSENT_VERSION } from "@/lib/account-consent";
 
 type AuthMode = "signup" | "signin" | "forgot" | "reset" | "verify" | "email-change";
 type CaptchaConfig =
@@ -266,7 +267,11 @@ export default function AuthForm({ mode, providers, legalNotice }: { mode: AuthM
     }
     if (typeof data.password === "string") setTypedPassword(data.password);
     if (["reset", "verify", "email-change"].includes(mode)) data.token = (form.get("code") as string)?.trim() || tokenValue || "";
-    if (mode === "signup") data.acceptedTerms = form.get("acceptedTerms") === "on";
+    if (mode === "signup") {
+      data.acceptedTerms = form.get("acceptedTerms") === "on";
+      data.acceptedStorage = data.acceptedTerms;
+      data.consentVersion = STORAGE_CONSENT_VERSION;
+    }
     if (mode === "signin") data.rememberMe = form.get("rememberMe") === "on";
     if (captchaToken) data.turnstileToken = captchaToken;
     setBusy(true);
@@ -388,8 +393,9 @@ export default function AuthForm({ mode, providers, legalNotice }: { mode: AuthM
 
       {mode === "signup" && !emailStep && !signupComplete && <label className={styles.termsCheck}>
         <input type="checkbox" name="acceptedTerms" required disabled={busy} />
-        <span>I agree to the <a href="/terms">Terms &amp; Conditions</a> and <a href="/privacy">Privacy Policy</a>.</span>
+        <span>I agree to the <a href="/terms">Terms &amp; Conditions</a> and <a href="/privacy">Privacy Policy</a>, and consent to private storage of the evidence I choose to upload or import.</span>
       </label>}
+      {mode === "signup" && !emailStep && !signupComplete && <p className={styles.fieldHint}>Your files stay in your private Evidence library. No files are sent to external AI; safety scanning and verified extraction are not connected. You can withdraw upload permission in Workspace settings without deleting existing files.</p>}
 
       {captchaRequired && (captchaConfig.status !== "ready" || captchaConfig.enabled) && <div className={styles.captchaArea}>
         {captchaConfig.status === "loading" && <p className={styles.captchaStatus} role="status">Loading security verification…</p>}

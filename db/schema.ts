@@ -17,6 +17,15 @@ export const accountIntakeEntries=sqliteTable('account_intake_entries',{
   evidenceCompletedAt:text('evidence_completed_at'),
 });
 
+export const accountStorageConsents=sqliteTable('account_storage_consents',{
+  ownerId:text('owner_id').primaryKey(),
+  policyVersion:text('policy_version').notNull(),
+  acceptedAt:text('accepted_at'),
+  recordedAt:text('recorded_at').notNull(),
+  revokedAt:text('revoked_at'),
+  source:text('source').notNull(),
+});
+
 export const evidenceObjects=sqliteTable('evidence_objects',{
   id:text('id').primaryKey(),
   ownerId:text('owner_id').notNull(),

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyAction, createEmptyCase, createSampleCase } from '../lib/model.ts';
-import { applyIntakeEdit, applyIntakeStep, getIntakeSteps, intakeAnswersFromCase, intakeAnswersForDisplay, mergeIntakeStepAnswers, type IntakeAnswers } from '../lib/intake.ts';
+import { applyIntakeEdit, applyIntakeStep, getLegacyIntakeSteps as getIntakeSteps, intakeAnswersFromCase, intakeAnswersForDisplay, mergeIntakeStepAnswers, type IntakeAnswers } from '../lib/intake.ts';
 import { COUNTRIES, countryName } from '../lib/countries.ts';
 import { caseSchema } from '../lib/validation.ts';
 import { getOnboardingRoute } from '../lib/onboarding.ts';

@@ -13,8 +13,8 @@ function savedCoreIsComplete(serialized: string | null): boolean {
     const state = JSON.parse(serialized);
     if (state.mode !== 'personal') return false;
     const parsed = intakeSchema.safeParse(state.intake);
-    return parsed.success && !requiredIntakeError(parsed.data.answers)
-      && ['background', 'criteria', 'review'].includes(parsed.data.step);
+    return parsed.success && parsed.data.version === 2 && !!parsed.data.completedAt
+      && parsed.data.step === 'field' && !requiredIntakeError(parsed.data.answers, 2);
   } catch { return false; }
 }
 
@@ -35,7 +35,7 @@ export async function getAccountFlow(db: D1Database, ownerId: string, now = new 
     WHERE entry.owner_id = ?`).bind(ownerId).first<FlowRow>();
   if (!row) throw new Error('Your setup progress could not be loaded.');
   if (row.flow_version < 2 || row.evidence_completed_at) return 'workspace';
-  if (row.core_completed_at) return 'evidence';
+  if (row.core_completed_at && savedCoreIsComplete(row.state_json)) return 'evidence';
   if (!savedCoreIsComplete(row.state_json)) return 'intake';
   // Derive completion from the accepted case. A retry after a case save or an
   // interrupted marker update remains safe and never discards saved answers.
@@ -47,7 +47,7 @@ export async function getAccountFlow(db: D1Database, ownerId: string, now = new 
 /** Both Continue and Add later finish only the optional evidence invitation. */
 export async function completeEvidenceSetup(db: D1Database, ownerId: string, now = new Date().toISOString()): Promise<void> {
   const flow = await getAccountFlow(db, ownerId, now);
-  if (flow === 'intake') throw new Error('Complete the first four intake steps before continuing.');
+  if (flow === 'intake') throw new Error('Complete all four intake steps before continuing.');
   if (flow === 'workspace') return;
   const updated = await db.prepare(`UPDATE account_intake_entries
     SET evidence_completed_at = COALESCE(evidence_completed_at, ?)

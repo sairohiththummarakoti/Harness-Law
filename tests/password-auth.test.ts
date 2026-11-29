@@ -6,6 +6,7 @@ import test from 'node:test';
 import { handlePasswordAuth, readPasswordUser } from '../lib/auth/email-password.ts';
 // @ts-ignore Node's built-in test runner requires explicit TypeScript extensions.
 import { tokenHash } from '../lib/auth/runtime.ts';
+import { STORAGE_CONSENT_VERSION } from '../lib/account-consent.ts';
 
 const origin='https://harnesslaw.test';
 function fixture(){
@@ -16,6 +17,7 @@ function fixture(){
   sqlite.exec(readFileSync(new URL('../drizzle/0001_integration_cases.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../drizzle/0002_google_signin.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../drizzle/0010_thankful_midnight.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('../drizzle/0011_account_storage_consent.sql',import.meta.url),'utf8'));
   const db={
     prepare(sql:string){return {bind(...values:(string|number|null)[]){return {
       async first<T>(){return (sqlite.prepare(sql).get(...values) as T|undefined)??null;},
@@ -35,14 +37,26 @@ function otpCode(message:{text:string}){const found=message.text.match(/\b\d{6}\
 
 test('signup stays inactive until explicit email confirmation; verified login creates revocable host session',async()=>{
  const f=fixture();try{
-  let response=await send(f,'register',{name:'Alex Applicant',email:'alex@gmail.com',password:'correct horse battery staple',acceptedTerms:true});assert.equal(response.status,202);assert.equal(f.messages.length,1);
+  let response=await send(f,'register',{name:'Alex Applicant',email:'alex@gmail.com',password:'correct horse battery staple',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});assert.equal(response.status,202);assert.equal(f.messages.length,1);
   assert.equal((await f.sqlite.prepare('SELECT verified_at FROM password_accounts').get() as {verified_at:number|null}).verified_at,null);
+  assert.equal((f.sqlite.prepare('SELECT policy_version FROM account_storage_consents').get() as {policy_version:string}).policy_version, STORAGE_CONSENT_VERSION);
   response=await send(f,'login',{email:'alex@gmail.com',password:'correct horse battery staple'});assert.equal(response.status,403);
   const token=linkToken(f.messages[0]);response=await handlePasswordAuth(req('verify','GET',undefined,token),f.env as never,'verify');assert.equal(response.status,303);assert.ok((response.headers.get('location')||'').includes('#token='));
   response=await send(f,'verify',{token});assert.equal(response.status,200);
   response=await send(f,'login',{email:'alex@gmail.com',password:'correct horse battery staple'});assert.equal(response.status,200);const cookie=response.headers.getSetCookie().find(value=>value.startsWith('__Host-harness_password_session='));assert.ok(cookie);
   const session=cookie!.split(';',1)[0].split('=')[1];assert.ok(await readPasswordUser(f.db as never,`${session ? '__Host-harness_password_session='+session : ''}; __Host-harness_auth_provider=password`,true));
  } finally{f.sqlite.close();}
+});
+
+test('signup rejects terms-only acceptance and stale storage permission versions', async () => {
+ const f=fixture();try{
+  for (const extra of [{}, {acceptedStorage:true,consentVersion:'old-version'}]) {
+   const response=await send(f,'register',{name:'Alex',email:'alex@example.com',password:'strong password 123',acceptedTerms:true,...extra});
+   assert.equal(response.status,422);
+  }
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM password_accounts').get()?.n,0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM account_storage_consents').get()?.n,0);
+ }finally{f.sqlite.close();}
 });
 
 test('Firebase Auth registers user and requests email verification via Identity Toolkit REST API',async()=>{
@@ -59,7 +73,7 @@ test('Firebase Auth registers user and requests email verification via Identity 
   return Response.json({});
  };
  try{
-  const response=await send(f,'register',{name:'Firebase User',email:'firebase@example.com',password:'strong password 123',acceptedTerms:true});
+  const response=await send(f,'register',{name:'Firebase User',email:'firebase@example.com',password:'strong password 123',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});
   assert.equal(response.status,202);
   const signUpCall=calls.find(c=>c.url.includes('accounts:signUp'));assert.ok(signUpCall);
   assert.equal(signUpCall!.body?.email,'firebase@example.com');
@@ -115,7 +129,7 @@ test('Firebase Auth validates login credentials and enforces email verification 
 
 test('verification and password reset tokens are hashed, expiring and single use',async()=>{
  const f=fixture();try{
-  await send(f,'register',{name:'Alex',email:'alex@outlook.com',password:'long password 123',acceptedTerms:true});
+  await send(f,'register',{name:'Alex',email:'alex@outlook.com',password:'long password 123',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});
   const verification=linkToken(f.messages[0]);assert.equal(await f.sqlite.prepare('SELECT count(*) AS n FROM email_challenges WHERE token_hash=?').get(await tokenHash(verification))?.n,1);
   await send(f,'verify',{token:verification});
   await send(f,'forgot',{email:'alex@outlook.com'});const reset=linkToken(f.messages[1]);
@@ -128,8 +142,8 @@ test('verification and password reset tokens are hashed, expiring and single use
 
 test('email change requires new-address confirmation and duplicate registrations are rejected',async()=>{
  const f=fixture();try{
-  await send(f,'register',{name:'Alex',email:'alex@yahoo.com',password:'password is long',acceptedTerms:true});
-  await send(f,'register',{name:'Other',email:'ALEX@YAHOO.COM',password:'password is long',acceptedTerms:true});assert.equal((await f.sqlite.prepare('SELECT count(*) AS n FROM password_accounts').get() as {n:number}).n,1);
+  await send(f,'register',{name:'Alex',email:'alex@yahoo.com',password:'password is long',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});
+  await send(f,'register',{name:'Other',email:'ALEX@YAHOO.COM',password:'password is long',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});assert.equal((await f.sqlite.prepare('SELECT count(*) AS n FROM password_accounts').get() as {n:number}).n,1);
   const actor='password:actor';await f.sqlite.prepare('UPDATE password_accounts SET user_id=?').run(actor);
   const response=await send(f,'change-email',{email:'alex@outlook.com'},actor);assert.equal(response.status,202);assert.equal((await f.sqlite.prepare('SELECT email FROM password_accounts').get() as {email:string}).email,'alex@yahoo.com');
   const token=linkToken(f.messages.at(-1)!);const opened=await handlePasswordAuth(req('email-change','GET',undefined,token),f.env as never,'email-change');
@@ -142,7 +156,7 @@ test('email change requires new-address confirmation and duplicate registrations
 
 test('password change revokes sessions and account deletion removes account records',async()=>{
  const f=fixture();try{
-  await send(f,'register',{name:'Alex',email:'alex@microsoft.com',password:'original secure password',acceptedTerms:true});
+  await send(f,'register',{name:'Alex',email:'alex@microsoft.com',password:'original secure password',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});
   await send(f,'verify',{token:linkToken(f.messages[0])});
   const login=await send(f,'login',{email:'alex@microsoft.com',password:'original secure password'});assert.equal(login.status,200);
   const actor='password:actor';await f.sqlite.prepare('UPDATE password_accounts SET user_id=?').run(actor);await f.sqlite.prepare('UPDATE password_sessions SET user_id=?').run(actor);
@@ -166,7 +180,7 @@ test('password change revokes sessions and account deletion removes account reco
 test('6-digit OTP verification and Remember Me login work seamlessly', async () => {
  const f = fixture();
  try {
-  const reg = await send(f, 'register', { name: 'Taylor Tester', email: 'taylor@gmail.com', password: 'secure password 123', acceptedTerms: true });
+  const reg = await send(f, 'register', { name: 'Taylor Tester', email: 'taylor@gmail.com', password: 'secure password 123', acceptedTerms: true, acceptedStorage: true, consentVersion: STORAGE_CONSENT_VERSION });
   assert.equal(reg.status, 202);
   const otp = otpCode(f.messages[0]);
   assert.match(otp, /^\d{6}$/);
@@ -199,7 +213,7 @@ test('6-digit OTP verification and Remember Me login work seamlessly', async () 
 test('password reset with 6-digit OTP code and notification email', async () => {
  const f = fixture();
  try {
-  await send(f, 'register', { name: 'Jordan', email: 'jordan@yahoo.com', password: 'initial password 123', acceptedTerms: true });
+  await send(f, 'register', { name: 'Jordan', email: 'jordan@yahoo.com', password: 'initial password 123', acceptedTerms: true, acceptedStorage: true, consentVersion: STORAGE_CONSENT_VERSION });
   const verifyOtp = otpCode(f.messages[0]);
   await send(f, 'verify', { token: verifyOtp });
 
@@ -228,7 +242,7 @@ test('password reset with 6-digit OTP code and notification email', async () => 
 test('unverified user can resend verification and rate limiting protects endpoints', async () => {
  const f = fixture();
  try {
-  await send(f, 'register', { name: 'Morgan', email: 'morgan@company.org', password: 'mypassword123', acceptedTerms: true });
+  await send(f, 'register', { name: 'Morgan', email: 'morgan@company.org', password: 'mypassword123', acceptedTerms: true, acceptedStorage: true, consentVersion: STORAGE_CONSENT_VERSION });
   assert.equal(f.messages.length, 1);
 
   // Resend verification
@@ -251,7 +265,7 @@ test('unverified user can resend verification and rate limiting protects endpoin
 test('change-password and delete-account fail closed if Firebase verification encounters a network error', async () => {
  const f = fixture();
  try {
-  await send(f, 'register', { name: 'Alex', email: 'alex@example.com', password: 'initial-password-123', acceptedTerms: true });
+  await send(f, 'register', { name: 'Alex', email: 'alex@example.com', password: 'initial-password-123', acceptedTerms: true, acceptedStorage: true, consentVersion: STORAGE_CONSENT_VERSION });
   await send(f, 'verify', { code: otpCode(f.messages[0]) });
   const login = await send(f, 'login', { email: 'alex@example.com', password: 'initial-password-123' });
   const cookie = login.headers.get('set-cookie')?.split(';')[0] ?? '';
@@ -339,7 +353,7 @@ test('locally verified account cannot override Firebase email verification or UI
 
 test('Firebase cannot take over native credentials sharing its email; native login remains available',async()=>{
  const f=fixture();try{
-  await send(f,'register',{name:'Native User',email:'remote@example.test',password:'native-password',acceptedTerms:true});
+  await send(f,'register',{name:'Native User',email:'remote@example.test',password:'native-password',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});
   await send(f,'verify',{token:linkToken(f.messages[0])});
   const originalId=f.sqlite.prepare('SELECT user_id FROM password_accounts').get()?.user_id;
   f.env.FIREBASE_API_KEY='stub-only-key';
@@ -375,7 +389,7 @@ test('Firebase resend authenticates the matching identity and sends VERIFY_EMAIL
 
 test('native verification resend retains its delivery adapter when Firebase is configured',async()=>{
  const f=fixture();try{
-  await send(f,'register',{name:'Native User',email:'native@example.test',password:'native-password',acceptedTerms:true});
+  await send(f,'register',{name:'Native User',email:'native@example.test',password:'native-password',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});
   f.env.FIREBASE_API_KEY='stub-only-key';
   f.env.fetch=async(input:RequestInfo|URL)=>{if(String(input).endsWith('/siteverify'))return Response.json({success:true,hostname:'harnesslaw.test'});throw new Error('Native resend must not call Firebase');};
   assert.equal((await send(f,'resend',{email:'native@example.test'})).status,202);
@@ -385,7 +399,7 @@ test('native verification resend retains its delivery adapter when Firebase is c
 
 test('Firebase password reset cannot replace a native password through an email collision',async()=>{
  const f=fixture();try{
-  await send(f,'register',{name:'Native User',email:'remote@example.test',password:'native-password',acceptedTerms:true});
+  await send(f,'register',{name:'Native User',email:'remote@example.test',password:'native-password',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});
   await send(f,'verify',{token:linkToken(f.messages[0])});
   const originalHash=f.sqlite.prepare('SELECT password_hash FROM password_accounts').get()?.password_hash;
   f.env.FIREBASE_API_KEY='stub-only-key';
@@ -403,7 +417,7 @@ test('Firebase password reset cannot replace a native password through an email 
 
 test('native verification and reset continue through a Firebase outage without calling its service',async()=>{
  const f=fixture();try{
-  await send(f,'register',{name:'Native User',email:'native@example.test',password:'native-password',acceptedTerms:true});
+  await send(f,'register',{name:'Native User',email:'native@example.test',password:'native-password',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION});
   const verification=linkToken(f.messages[0]);
   f.env.FIREBASE_API_KEY='stub-only-key';
   f.env.fetch=async(input:RequestInfo|URL)=>{if(String(input).endsWith('/siteverify'))return Response.json({success:true,hostname:'harnesslaw.test'});throw new Error('Native flow must not call Firebase');};

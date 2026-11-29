@@ -24,8 +24,7 @@ export default async function OnboardingPage({ searchParams }: { searchParams: P
   if (!explicitVisit) {
     if (destination === "workspace") redirect("/workspace?view=overview");
     if (destination === "evidence") redirect("/evidence-setup");
-    // A stable URL lets users keep answering optional questions after the
-    // required introduction. Future visits resume the saved account stage.
+    // A stable URL resumes the four required steps without repeating completed setup.
     redirect("/onboarding?edit=1&welcome=1");
   }
   if (params.welcome === "1" && destination === "workspace") redirect("/workspace?view=overview");

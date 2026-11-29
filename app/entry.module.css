@@ -27,6 +27,10 @@
 .cardHeading h1 { min-width:0; overflow-wrap:anywhere; font-size:30px; line-height:1.25; letter-spacing:var(--type-heading-tracking); font-weight:var(--type-heading-weight); margin:0; }
 .cardHeading a { flex-shrink:0; color:#246450; font-size:14px; line-height:1.5; text-decoration:underline; text-underline-offset:4px; }
 .intro { font-size:var(--type-subtitle-size); line-height:var(--type-subtitle-line-height); color:#53675e; margin:-8px 0 22px; font-family:var(--font-brand-accent); font-style:italic; font-weight:400;}
+.consentDetails { margin:20px 0; padding:18px; background:#f5f8f2; border:1px solid #d5e0d4; border-radius:var(--ui-radius); font-size:14px; line-height:1.65; }
+.consentDetails h2 { margin:0 0 10px; font-size:17px; }
+.consentDetails p { margin:0 0 10px; }
+.consentDetails p:last-child { margin-bottom:0; }
 .primary { display:flex; width:100%; align-items:center; justify-content:center; min-height:48px; padding:11px 16px; border:1px solid #143b2e; border-radius:var(--ui-control-radius); background:#143b2e; color:#fff; font:inherit; font-size:16px; font-weight:var(--type-label-weight); line-height:1.4; text-decoration:none; text-align:center; cursor:pointer; transition:background .15s,border-color .15s; }
 .primary:hover:not(:disabled) { background:#245a46; border-color:#245a46; }
 .primary:disabled { background:#dce5df; color:#52665b; border-color:#dce5df; cursor:not-allowed; }

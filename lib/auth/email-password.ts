@@ -3,6 +3,7 @@ import { createR2Store, createS3Store } from '../integrations/providers.ts';
 import { createConfiguredEvidenceBlobStore } from '../evidence-blob-store.ts';
 import { createEvidenceObjectCatalog } from '../evidence-d1.ts';
 import type { ObjectStore } from '../integrations/provider-contracts.ts';
+import { acceptAccountConsent, STORAGE_CONSENT_VERSION } from '../account-consent.ts';
 // @ts-ignore Node's built-in test runner requires explicit TypeScript extensions.
 import { firebaseSignUp, firebaseSendEmailVerification, firebaseVerifyEmail, firebaseSignIn, firebaseLookupUser, firebaseSendPasswordReset, firebaseConfirmPasswordReset, firebaseDeleteUser, firebaseUpdatePassword, FirebaseAuthError, type FirebaseAuthConfig } from './firebase.ts';
 
@@ -233,8 +234,8 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     if (!canRegister(env)) return jsonError('registration_not_configured', 'Registration is not enabled until approved policy versions, email delivery, or Firebase authentication are configured.', 503);
     const name = typeof data.name === 'string' ? data.name.trim() : '';
     const password = typeof data.password === 'string' ? data.password : '';
-    if (name.length < 1 || name.length > 200 || password.length < 8 || password.length > 1024 || data.acceptedTerms !== true) {
-      return jsonError('invalid_fields', 'Enter your name, a password of at least 8 characters, and accept the Terms and Privacy Policy.', 422);
+    if (name.length < 1 || name.length > 200 || password.length < 8 || password.length > 1024 || data.acceptedTerms !== true || data.acceptedStorage !== true || data.consentVersion !== STORAGE_CONSENT_VERSION) {
+      return jsonError('invalid_fields', 'Enter your name, a password of at least 8 characters, and accept the account agreement and evidence storage permission.', 422);
     }
     if (!await rateLimit(env.DB, `email:${await tokenHash(email)}:register`, isDev ? 100 : 3, 3600, now)) {
       return jsonError('rate_limited', 'Too many attempts. Please try later.', 429);
@@ -259,6 +260,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
         } catch {
           return jsonError('email_exists', 'This email is already registered. Try logging in or resetting your password.', 409);
         }
+        await acceptAccountConsent(env.DB, userId, 'email-signup', new Date(now * 1000).toISOString());
         return authJson({ ok: true, message: 'Check your email for a verification link from Firebase.' }, 202);
       } catch (err) {
         if (err instanceof FirebaseAuthError) return jsonError(err.code, err.message, err.status);
@@ -274,6 +276,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     } catch {
       return jsonError('registration_unavailable', 'This address may already have an account. Try logging in or resetting the password.', 409);
     }
+    await acceptAccountConsent(env.DB, id, 'email-signup', new Date(now * 1000).toISOString());
     const token = randomToken(), otp = randomOtp();
     const tokenDigest = await tokenHash(token), otpDigest = await tokenHash(`otp:${otp}`);
     await env.DB.batch([
@@ -632,6 +635,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
         env.DB.prepare('DELETE FROM password_sessions WHERE user_id=?').bind(actorId),
         env.DB.prepare('DELETE FROM evidence_objects WHERE owner_id=?').bind(actorId),
         env.DB.prepare('DELETE FROM cases WHERE owner_id=?').bind(actorId),
+        env.DB.prepare('DELETE FROM account_storage_consents WHERE owner_id=?').bind(actorId),
       ];
       if (integration) {
         statements.push(

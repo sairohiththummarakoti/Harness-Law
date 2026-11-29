@@ -138,7 +138,7 @@ export async function handleEvidenceUpload(request: Request, deps: EvidenceStora
     let state = await deps.repository.readCase(user.userId);
     const initialGuard = caseGuard(state, caseId);
     if (initialGuard || !state) return initialGuard!;
-    if (!state.consent) return error('Save your processing consent before uploading documents.', 403, 'consent_required');
+    if (!state.consent) return error('Uploads are paused. Enable uploads in Workspace settings.', 403, 'consent_required');
     const bytes = await file.arrayBuffer(), contentHash = await sha256(bytes), identity = await uploadIdentity(user.userId, caseId, uploadId);
     let row = await deps.repository.readObject(user.userId, caseId, identity.id);
     if (row?.deletedAt) { await cleanDeletedUpload(row, deps); return error('This upload was deleted. Select the file again to create a new upload.', 410, 'file_deleted'); }
@@ -173,7 +173,7 @@ export async function handleEvidenceUpload(request: Request, deps: EvidenceStora
     const completedRetry = state.documents.find(item => !item.sample && item.objectId === row!.id);
     if (completedRetry) return json({ document: { ...publicDocument(row), folderId: completedRetry.folderId ?? null }, state, revision: state.revision });
     if (state.revision !== expectedRevision) return conflict('This case changed before the upload. Review the latest case and retry.', state);
-    if (!state.consent) return error('Save your processing consent before uploading documents.', 403, 'consent_required');
+    if (!state.consent) return error('Uploads are paused. Enable uploads in Workspace settings.', 403, 'consent_required');
     try { await deps.store.putIfAbsent(row.objectKey, bytes, { owner: identity.owner, caseId, contentHash }); }
     catch (writeError) {
       if ((await deps.repository.readObject(user.userId, caseId, row.id))?.deletedAt) {

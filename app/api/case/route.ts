@@ -6,12 +6,13 @@ import type { CaseState } from '@/lib/model';
 import { resumeEvidenceDeletions } from '@/lib/evidence-storage';
 import { evidenceStorageDependencies } from '@/lib/evidence-repository';
 import { getAccountFlow } from '@/lib/intake-entry';
+import { getAccountConsent, hasStorageConsent } from '@/lib/account-consent';
 export const dynamic='force-dynamic';
 
 export async function GET(request:Request){
   const user=await getAppUser();if(!user)return json({error:'Sign in to open your saved case.',code:'session_expired'},401);
   if(!matchesExpectedAccount(request,user.userId))return json({error:"Your session changed. Sign in to the account used in this tab before continuing.",code:"session_changed"},401);
-  try{await getAccountFlow(database(),user.userId);await resumeEvidenceDeletions(user.userId,evidenceStorageDependencies());const row=await readCase(user.userId);const state=row?parseCase(row):await initialCase(user.userId);return json({state,revision:state.revision});}
+  try{await getAccountFlow(database(),user.userId);await resumeEvidenceDeletions(user.userId,evidenceStorageDependencies());const row=await readCase(user.userId);const state=row?parseCase(row):await initialCase(user.userId);state.consent=hasStorageConsent(await getAccountConsent(database(),user.userId));return json({state,revision:state.revision});}
   catch{return json({error:'Case storage is temporarily unavailable. Your unsaved changes have not been marked saved.',code:'storage_unavailable'},503);}
 }
 export async function PUT(request:Request){
@@ -29,6 +30,8 @@ export async function PUT(request:Request){
     let decoded:unknown;try{decoded=JSON.parse(body);}catch{return json({error:'The case update contains invalid JSON.'},400);}
     const parsed=saveSchema.safeParse(decoded);if(!parsed.success)return json({error:'The case update has an invalid structure.',code:'invalid_state'},422);
     const {expectedRevision}=parsed.data;const state=parsed.data.state as CaseState;
+    // Client case payloads cannot grant permission or undo a withdrawal.
+    state.consent=hasStorageConsent(await getAccountConsent(database(),user.userId));
     const previous=await readCase(user.userId);
     if(previous&&previous.revision!==expectedRevision)return json({error:'This case changed in another session. Compare your changes before saving again.',code:'revision_conflict',state:parseCase(previous),revision:previous.revision},409);
     if(!previous&&expectedRevision!==0)return json({error:'The saved case revision is unavailable. Reload before saving.',code:'revision_conflict'},409);

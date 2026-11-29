@@ -78,6 +78,13 @@
       "when": 1795721951432,
       "tag": "0010_thankful_midnight",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795923795101,
+      "tag": "0011_account_storage_consent",
+      "breakpoints": true
     }
   ]
 }

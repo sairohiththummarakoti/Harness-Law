@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { folderIntegrityError, MAX_EVIDENCE_FOLDERS, MAX_FOLDER_NAME } from './evidence-folders.ts';
-import { getIntakeSteps, intakeCompletionError, intakeStepError } from './intake.ts';
-import { VISA_IDS, type VisaType } from './intake-catalog.ts';
+import { getIntakeSteps, getLegacyIntakeSteps, intakeCompletionError, intakeStepError } from './intake.ts';
+import { LEGACY_VISA_IDS, type VisaType } from './intake-catalog.ts';
 import { isBirthCountryCode, isCitizenshipCode } from './countries.ts';
 const short=z.string().max(500);
 const text=z.string().max(50000);
@@ -21,10 +21,12 @@ const onboarding=z.object({version:z.literal(1),step:z.union([z.literal(1),z.lit
   if((value.step===4)!==!!value.completedAt)context.addIssue({code:z.ZodIssueCode.custom,message:'Only completed setup has a completion timestamp.'});
 });
 export const intakeSchema=z.object({
-  version:z.literal(1),step:z.enum(['basics','visa','birth','citizenships','background','criteria','review']),
+  version:z.union([z.literal(1),z.literal(2)]),step:z.enum(['profile','countries','address','field','basics','visa','birth','citizenships','background','criteria','review']),
   answers:z.object({
+    preferredName:short.optional(),email:short.optional(),residenceCountry:short.optional(),address:text.optional(),priorNames:text.optional(),
+    organization:short.optional(),timeline:text.optional(),achievements:text.optional(),intendedWork:text.optional(),fieldCategory:short.optional(),
     fullName:short,phone:z.string().max(100),helpFor:z.enum(['','myself','employees']),
-    visaType:z.union([z.literal(''),z.enum(VISA_IDS as [VisaType,...VisaType[]])]),
+    visaType:z.union([z.literal(''),z.enum(LEGACY_VISA_IDS as [VisaType,...VisaType[]])]),
     birthCountry:z.string().refine(value=>value===''||isBirthCountryCode(value),'Choose a valid country of birth.'),
     birthCountryOther:z.string().max(200),
     citizenships:z.array(z.string().refine(isCitizenshipCode,'Choose a valid citizenship.')).max(20),
@@ -40,12 +42,12 @@ export const intakeSchema=z.object({
   if(answers.criteriaUnsure&&answers.criteria.length)issue('Choose criteria or indicate that you are not sure yet.');
   if(answers.visaType!=='eb1a'&&(answers.criteria.length||answers.criteriaUnsure||answers.majorAward))issue('EB-1A experience answers require an EB-1A intake.');
   if(answers.birthCountry!=='OTHER'&&answers.birthCountryOther)issue('The additional country name is only used for another or historical place of birth.');
-  const steps=getIntakeSteps(answers.visaType),index=steps.indexOf(value.step);
+  const steps=value.version===2?getIntakeSteps(answers.visaType):getLegacyIntakeSteps(answers.visaType),index=(steps as readonly string[]).indexOf(value.step);
   if(index<0)issue('This intake step is not available for the selected visa.');
   else for(const step of steps.slice(0,index)){const error=intakeStepError(answers,step);if(error){issue(error);break;}}
   if(value.completedAt){
-    if(value.step!=='review')issue('Completed intake must be on the review step.');
-    const error=intakeCompletionError(answers);if(error)issue(error);
+    if(value.step!==(value.version===2?'field':'review'))issue('Completed intake must be on its final step.');
+    const error=intakeCompletionError(answers,value.version);if(error)issue(error);
   }
 });
 export const evidenceSchema=z.object({id,folderId:id.nullable().optional(),name:short,version:revision,status:processing,language:short,pages:z.number().int().min(0).max(10000),bytes:z.number().int().min(0).max(20*1024*1024),kind:short,excerpt:text,associations:z.array(z.object({criterion,status:z.enum(['proposed','confirmed','removed']),actor:short,revision}).strict()).max(10),exhibit:short,uploadedAt:timestamp,sample:z.boolean(),objectId:id.optional(),issue:short.optional(),previousVersions:z.array(z.object({version:revision,name:short,excerpt:text,status:processing,at:timestamp}).strict()).max(100).optional()}).strict();
