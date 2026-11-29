@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AnalyticsTracker } from "@/components/analytics-tracker";
+import { SITE_ORIGIN } from "@/lib/seo";
 
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_ORIGIN),
   title: "Harness Law — Your applicant workspace",
   description: "Bring your evidence, your story, and your application together in one thoughtful workspace.",
+  // Only reviewed public product pages explicitly opt in to search indexing.
+  robots: { index: false, follow: true },
   icons: {
     icon: [
       { url: "/favicon-16.png?v=puzzle-1", sizes: "16x16", type: "image/png" },
