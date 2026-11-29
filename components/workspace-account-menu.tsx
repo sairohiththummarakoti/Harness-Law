@@ -22,6 +22,7 @@ export type WorkspaceAccountMenuProps = {
 
 export function WorkspaceAccountMenu({ user, page, collapsed, mobileOpen, canAccessAdmin, sampleAction, onNavigate }: WorkspaceAccountMenuProps) {
   const [open, setOpen] = useState(false);
+  const [desktop, setDesktop] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const logoutForm = useRef<HTMLFormElement>(null);
   const skipFocusRestore = useRef(false);
@@ -31,6 +32,15 @@ export function WorkspaceAccountMenu({ user, page, collapsed, mobileOpen, canAcc
   const accountPage = ["account", "settings", "help"].includes(page);
   const showAdmin = !!user && canAccessAdmin;
   const SampleIcon = sampleAction?.label.toLowerCase().includes("sample") ? Eye : BriefcaseBusiness;
+  const opensBeside = collapsed && desktop;
+
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1051px)");
+    const updateDesktop = () => setDesktop(media.matches);
+    updateDesktop();
+    media.addEventListener("change", updateDesktop);
+    return () => media.removeEventListener("change", updateDesktop);
+  }, []);
 
   useEffect(() => {
     const previous = previousContext.current;
@@ -80,15 +90,14 @@ export function WorkspaceAccountMenu({ user, page, collapsed, mobileOpen, canAcc
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className={styles.menu} side="top" align="start" sideOffset={8} collisionPadding={12} aria-label="Account & help" onCloseAutoFocus={event => {
+        <DropdownMenu.Content className={styles.menu} side={opensBeside ? "right" : "top"} align={opensBeside ? "end" : "start"} sideOffset={opensBeside ? 24 : 8} collisionPadding={12} aria-label="Account & help" onCloseAutoFocus={event => {
           const activeDialog = document.activeElement?.closest('[role="dialog"], dialog[open]');
           if (skipFocusRestore.current || activeDialog && activeDialog.getClientRects().length > 0) event.preventDefault();
           skipFocusRestore.current = false;
         }}>
           <DropdownMenu.Label className={styles.identityHeader}>
-            <small>{user ? "Signed in as" : "Guest access"}</small>
             <strong>{name}</strong>
-            {user && <span>{user.email}</span>}
+            <span>{user ? user.email : "Account & help"}</span>
           </DropdownMenu.Label>
           <DropdownMenu.Group>
             {user && <DropdownMenu.Item className={styles.item} aria-current={page === "account" ? "page" : undefined} onSelect={() => navigate("account")}><UserRound size={17} aria-hidden="true" /><span>Account &amp; security</span></DropdownMenu.Item>}

@@ -11,24 +11,25 @@
 .trigger[data-state="open"] .chevron { transform: rotate(180deg); }
 
 /* This content is portaled outside the sidebar and owns its brand styles. */
-.menu { z-index: 100; width: 288px; max-width: calc(100vw - 24px); max-height: var(--radix-dropdown-menu-content-available-height); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 6px; border: 1px solid var(--ui-sage-line); border-radius: var(--ui-radius); background: var(--ui-surface); color: var(--brand-ink); box-shadow: 0 12px 36px #082f2630; font-family: var(--font-brand-sans); font-size: 14px; line-height: 1.5; outline: none; }
-.identityHeader { margin: -6px -6px 6px; padding: 12px 14px; border-bottom: 1px solid var(--ui-sage-line); background: var(--ui-sage-bg); }
-.identityHeader small { display: block; color: var(--brand-muted); font-size: 12px; line-height: 1.4; }
-.identityHeader strong { display: block; margin-top: 3px; color: var(--brand-ink); font-size: 14px; font-weight: var(--type-label-weight); overflow-wrap: anywhere; }
-.identityHeader > span { display: block; margin-top: 2px; color: var(--brand-muted); font-size: 12px; overflow-wrap: anywhere; }
-.item { display: flex; align-items: center; gap: 10px; min-height: 44px; width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: var(--ui-control-radius); color: var(--brand-ink); background: transparent; font: inherit; font-weight: 400; text-decoration: none; cursor: pointer; user-select: none; }
-.item > svg { flex-shrink: 0; color: var(--brand-forest); }
+.menu { z-index: 100; width: 264px; max-width: calc(100vw - 24px); max-height: var(--radix-dropdown-menu-content-available-height); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; padding: 5px; border: 1px solid #446957; border-radius: var(--ui-radius); background: var(--brand-forest); color: var(--ui-on-section); box-shadow: 0 8px 24px #082f2629; font-family: var(--font-brand-sans); font-size: 14px; line-height: 1.5; outline: none; }
+.identityHeader { margin: 0 7px 4px; padding: 7px 0 11px; border-bottom: 1px solid #ffffff26; }
+.identityHeader strong { display: block; color: var(--ui-on-section); font-size: 14px; font-weight: var(--type-label-weight); overflow-wrap: anywhere; }
+.identityHeader > span { display: block; margin-top: 2px; color: var(--ui-on-section-muted); font-size: 12px; overflow-wrap: anywhere; }
+.item { display: flex; align-items: center; gap: 10px; min-height: 44px; width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: var(--ui-control-radius); color: var(--ui-on-section); background: transparent; font: inherit; font-weight: 400; text-decoration: none; cursor: pointer; user-select: none; }
+.item > svg { flex-shrink: 0; color: var(--ui-on-section-muted); }
 .item > span { min-width: 0; overflow-wrap: anywhere; }
-.item[aria-current="page"] { background: var(--ui-sage-bg); font-weight: var(--type-label-weight); }
-.item[data-highlighted] { background: var(--ui-sage-bg); outline: 2px solid var(--brand-forest); outline-offset: -2px; }
-.item[data-disabled] { color: var(--brand-muted); opacity: .5; cursor: default; pointer-events: none; }
-.separator { height: 1px; margin: 6px 4px; background: var(--ui-line); }
-.signOut, .signOut > svg { color: var(--ui-danger-text); }
-.signOut[data-highlighted] { background: var(--ui-danger-bg); outline-color: var(--ui-danger-text); }
+.item[aria-current="page"] { background: #ffffff12; color: var(--brand-citrus); font-weight: var(--type-label-weight); }
+.item[aria-current="page"] > svg { color: var(--brand-citrus); }
+.item[data-highlighted] { background: #ffffff12; outline: 2px solid var(--brand-citrus); outline-offset: -2px; }
+.item[data-disabled] { color: var(--ui-on-section-muted); opacity: .5; cursor: default; pointer-events: none; }
+.separator { height: 1px; margin: 3px 7px; background: #ffffff26; }
+.signOut, .signOut > svg { color: #ffb6a7; }
+.signOut[data-highlighted] { background: #ffb6a712; outline-color: #ffb6a7; }
 
 @media (min-width: 1051px) {
   .collapsed .copy, .collapsed .chevron { display: none; }
-  .collapsed .trigger { width: 44px; min-height: 44px; padding: 4px; justify-content: center; }
+  .collapsed .trigger { width: 44px; min-height: 44px; padding: 4px; justify-content: center; border-color: transparent; background: transparent; }
+  .collapsed .trigger:hover, .collapsed .trigger[data-state="open"], .collapsed .trigger.current { border-color: #6d9079; background: #ffffff10; }
   .collapsed .avatar { flex-basis: 32px; width: 32px; height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
