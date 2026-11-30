@@ -96,8 +96,11 @@ export async function exchangeToken(config: ProviderConfig, fields: Record<strin
   const data = object(JSON.parse(new TextDecoder().decode(await readLimitedResponse(response, 64 * 1024))));
   if (typeof data.access_token !== 'string' || !data.access_token || data.access_token.length > 16000 || typeof data.expires_in !== 'number' || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new DriveError('The provider returned invalid authorization.');
   const scopes = typeof data.scope === 'string' ? data.scope.toLowerCase().split(/\s+/) : [];
-  const required = config.provider === 'google_drive' ? 'https://www.googleapis.com/auth/drive.readonly' : 'files.read';
-  if (scopes.length && !scopes.some((scope: string) => scope === required || scope === `https://graph.microsoft.com/${required}`)) throw new DriveError('Read-only file access was not granted.', 403, 'drive_scope_missing');
+  const allowedGoogleScopes = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive.readonly'];
+  const hasRequired = config.provider === 'google_drive'
+    ? scopes.some((scope: string) => allowedGoogleScopes.includes(scope))
+    : scopes.some((scope: string) => scope === 'files.read' || scope === 'https://graph.microsoft.com/files.read');
+  if (scopes.length && !hasRequired) throw new DriveError('Drive file access was not granted.', 403, 'drive_scope_missing');
   return { accessToken: data.access_token, refreshToken: typeof data.refresh_token === 'string' && data.refresh_token.length <= 16000 ? data.refresh_token : undefined, expiresAt: Math.floor(Date.now() / 1000) + Math.min(data.expires_in, 86400) };
 }
 export async function downloadItem(provider: DriveProvider, token: string, file: DriveItem, limit: number, fetcher: Fetcher = fetch) {

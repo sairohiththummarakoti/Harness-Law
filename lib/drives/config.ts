@@ -8,8 +8,11 @@ export function providerConfig(env: DriveEnvironment, provider: unknown): Provid
   const prefix = provider === 'google_drive' ? 'HARNESS_DRIVE_GOOGLE' : 'HARNESS_DRIVE_MICROSOFT';
   const clientId = value(env, `${prefix}_CLIENT_ID`), clientSecret = value(env, `${prefix}_CLIENT_SECRET`);
   if (!clientId || !clientSecret || driveSecret(env).length < 32) return null;
+  const googleDriveScope = value(env, 'HARNESS_DRIVE_GOOGLE_SCOPE') === 'readonly'
+    ? 'https://www.googleapis.com/auth/drive.readonly'
+    : 'https://www.googleapis.com/auth/drive.file';
   return provider === 'google_drive'
-    ? { provider, clientId, clientSecret, authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: 'https://oauth2.googleapis.com/token', scope: 'openid email https://www.googleapis.com/auth/drive.readonly' }
+    ? { provider, clientId, clientSecret, authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth', tokenUrl: 'https://oauth2.googleapis.com/token', scope: `openid email ${googleDriveScope}` }
     : { provider, clientId, clientSecret, authorizeUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize', tokenUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/token', scope: 'openid profile offline_access https://graph.microsoft.com/Files.Read https://graph.microsoft.com/User.Read' };
 }
 export function capabilities(env: DriveEnvironment) {
