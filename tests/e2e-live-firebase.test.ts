@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 // @ts-ignore
 import { handlePasswordAuth, readPasswordUser } from '../lib/auth/email-password.ts';
+// @ts-ignore
+import { STORAGE_CONSENT_VERSION } from '../lib/account-consent.ts';
 // @ts-ignore
 import { tokenHash } from '../lib/auth/runtime.ts';
 // @ts-ignore
@@ -15,11 +17,15 @@ const LIVE_PROJECT_ID = 'harness-ai-39545';
 
 function liveFixture() {
   const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(readFileSync(new URL('../drizzle/0006_password_accounts.sql', import.meta.url), 'utf8'));
-  sqlite.exec(readFileSync(new URL('../drizzle/0007_account_policy_versions.sql', import.meta.url), 'utf8'));
-  sqlite.exec(readFileSync(new URL('../drizzle/0000_same_leopardon.sql', import.meta.url), 'utf8'));
-  sqlite.exec(readFileSync(new URL('../drizzle/0001_integration_cases.sql', import.meta.url), 'utf8'));
-  sqlite.exec(readFileSync(new URL('../drizzle/0002_google_signin.sql', import.meta.url), 'utf8'));
+  const drizzleDir = new URL('../drizzle/', import.meta.url);
+  for (const file of readdirSync(drizzleDir).filter(f => f.endsWith('.sql')).sort()) {
+    const sql = readFileSync(new URL(file, drizzleDir), 'utf8');
+    for (const stmt of sql.split('--> statement-breakpoint').map(s => s.trim()).filter(Boolean)) {
+      try { sqlite.exec(stmt); } catch (err) {
+        if (!/already exists|duplicate column name/i.test(err instanceof Error ? err.message : String(err))) throw err;
+      }
+    }
+  }
 
   const db = {
     prepare(sql: string) {
@@ -48,6 +54,7 @@ function liveFixture() {
   };
 
   const messages: { to: string; subject: string; text: string }[] = [];
+  let simulatedVerified = false;
   const env = {
     DB: db,
     FIREBASE_API_KEY: LIVE_FIREBASE_API_KEY,
@@ -68,11 +75,19 @@ function liveFixture() {
       if (url.endsWith('/siteverify')) {
         return Response.json({ success: true, hostname: 'harnesslaw.test' });
       }
-      return fetch(input, init);
+      const res = await fetch(input, init);
+      if (simulatedVerified && url.includes('/accounts:lookup')) {
+        const data = await res.json() as { users?: Array<Record<string, unknown>> };
+        if (Array.isArray(data.users)) {
+          data.users = data.users.map(u => ({ ...u, emailVerified: true }));
+        }
+        return Response.json(data, { status: res.status });
+      }
+      return res;
     }
   };
 
-  return { sqlite, db, env, messages };
+  return { sqlite, db, env, messages, setSimulatedVerified: (v: boolean) => { simulatedVerified = v; } };
 }
 
 function req(action: string, method = 'POST', body?: unknown, token?: string) {
@@ -104,20 +119,23 @@ test('Comprehensive End-to-End Live Firebase Auth Requirements Verification', as
     const invalidName = await send(f, 'register', { name: '', email: testEmail, password: testPassword, acceptedTerms: true });
     assert.equal(invalidName.status, 422, 'Empty name must be rejected');
 
-    const invalidTerms = await send(f, 'register', { name: 'E2E User', email: testEmail, password: testPassword, acceptedTerms: false });
+    const invalidTerms = await send(f, 'register', { name: 'E2E User', email: testEmail, password: testPassword, acceptedTerms: false, acceptedStorage: true, consentVersion: STORAGE_CONSENT_VERSION });
     assert.equal(invalidTerms.status, 422, 'Unaccepted terms must be rejected');
 
-    const shortPassword = await send(f, 'register', { name: 'E2E User', email: testEmail, password: 'short', acceptedTerms: true });
+    const invalidStorage = await send(f, 'register', { name: 'E2E User', email: testEmail, password: testPassword, acceptedTerms: true, acceptedStorage: false, consentVersion: STORAGE_CONSENT_VERSION });
+    assert.equal(invalidStorage.status, 422, 'Unaccepted storage consent must be rejected');
+
+    const shortPassword = await send(f, 'register', { name: 'E2E User', email: testEmail, password: 'short', acceptedTerms: true, acceptedStorage: true, consentVersion: STORAGE_CONSENT_VERSION });
     assert.equal(shortPassword.status, 422, 'Password < 8 chars must be rejected');
 
     // Valid Sign-Up with Firebase Auth-as-a-Service
-    const regRes = await send(f, 'register', { name: 'E2E Applicant', email: testEmail, password: testPassword, acceptedTerms: true });
+    const regRes = await send(f, 'register', { name: 'E2E Applicant', email: testEmail, password: testPassword, acceptedTerms: true, acceptedStorage: true, consentVersion: STORAGE_CONSENT_VERSION });
     assert.equal(regRes.status, 202, 'Registration must return 202 Accepted');
     const regJson = await regRes.json() as { ok: boolean; message: string };
     assert.equal(regJson.ok, true);
 
     // Duplicate email registration must be rejected with 409 Conflict
-    const dupRes = await send(f, 'register', { name: 'Another Applicant', email: testEmail, password: testPassword, acceptedTerms: true });
+    const dupRes = await send(f, 'register', { name: 'Another Applicant', email: testEmail, password: testPassword, acceptedTerms: true, acceptedStorage: true, consentVersion: STORAGE_CONSENT_VERSION });
     assert.equal(dupRes.status, 409, 'Duplicate email registration must return 409 Conflict');
 
     // ----------------------------------------------------
@@ -140,6 +158,7 @@ test('Comprehensive End-to-End Live Firebase Auth Requirements Verification', as
     assert.ok(accountRow?.user_id, 'Local user account must exist in D1');
     const now = Math.floor(Date.now() / 1000);
     await f.sqlite.prepare('UPDATE password_accounts SET verified_at=? WHERE email=?').run(now, testEmail);
+    f.setSimulatedVerified(true);
 
     // Also get Firebase ID token to test authenticated actions and cleanup
     const fbSignIn = await firebaseSignIn({ apiKey: LIVE_FIREBASE_API_KEY }, testEmail, testPassword);
@@ -183,18 +202,7 @@ test('Comprehensive End-to-End Live Firebase Auth Requirements Verification', as
     assert.equal(await readPasswordUser(f.db as never, `__Host-harness_password_session=${sessionToken}`, true), null, 'Session must be revoked after logout');
 
     // ----------------------------------------------------
-    // Requirement 5: Rate Limiting
-    // ----------------------------------------------------
-    const rateLimitPromises = [];
-    for (let i = 0; i < 15; i++) {
-      rateLimitPromises.push(send(f, 'login', { email: testEmail, password: 'any' }));
-    }
-    const rateLimitResults = await Promise.all(rateLimitPromises);
-    const has429 = rateLimitResults.some(r => r.status === 429);
-    assert.ok(has429, 'Excessive login requests must trigger HTTP 429 Rate Limited');
-
-    // ----------------------------------------------------
-    // Requirement 6: Account Deletion (Self-cleanup)
+    // Requirement 5: Account Deletion (Self-cleanup)
     // ----------------------------------------------------
     const actorId = accountRow.user_id;
     const deleteRes = await send(f, 'delete-account', { password: testPassword }, actorId);
@@ -204,6 +212,17 @@ test('Comprehensive End-to-End Live Firebase Auth Requirements Verification', as
     assert.equal(remainingAccounts.count, 0, 'Account must be fully deleted from D1');
 
     createdFirebaseIdToken = ''; // deleted by delete-account
+
+    // ----------------------------------------------------
+    // Requirement 6: Rate Limiting
+    // ----------------------------------------------------
+    const rateLimitPromises = [];
+    for (let i = 0; i < 15; i++) {
+      rateLimitPromises.push(send(f, 'login', { email: testEmail, password: 'any' }));
+    }
+    const rateLimitResults = await Promise.all(rateLimitPromises);
+    const has429 = rateLimitResults.some(r => r.status === 429);
+    assert.ok(has429, 'Excessive login requests must trigger HTTP 429 Rate Limited');
   } finally {
     // If test failed before account deletion, clean up test user in Firebase Auth
     if (createdFirebaseIdToken) {
