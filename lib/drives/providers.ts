@@ -99,6 +99,15 @@ export async function listChildren(provider: DriveProvider, token: string, folde
   const items = raw.map(object).filter(value => !value.trashed && !value.deleted).map(value => item(provider, value)).filter(value => !value.shortcut && value.parentId === folderId && (provider !== 'onedrive' || value.driveId === driveId));
   return { items, nextPageToken: next };
 }
+export async function listDriveFileItems(token: string, pageToken?: string, fetcher: Fetcher = fetch): Promise<{ items: DriveItem[]; nextPageToken: string | null }> {
+  const query = `trashed = false and mimeType != 'application/vnd.google-apps.folder'`;
+  const url = `${googleBase}?q=${encodeURIComponent(query)}&fields=${encodeURIComponent(`nextPageToken,files(${googleFields})`)}&orderBy=name&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+  const data = await fetchJson(url, token, fetcher);
+  const raw = Array.isArray(data.files) ? data.files : [];
+  const next = typeof data.nextPageToken === 'string' && data.nextPageToken.length <= 4096 ? data.nextPageToken : null;
+  const items = raw.map(object).filter(value => !value.trashed && !value.deleted).map(value => item('google_drive', value)).filter(value => !value.shortcut);
+  return { items, nextPageToken: next };
+}
 export async function exchangeToken(config: ProviderConfig, fields: Record<string, string>, fetcher: Fetcher = fetch): Promise<DriveTokens> {
   const response = await fetcher(config.tokenUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, ...fields }) });
   if (!response.ok) throw new DriveError('Reconnect this drive to continue.', 401, 'drive_reconnect_required');

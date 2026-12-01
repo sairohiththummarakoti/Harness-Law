@@ -69,6 +69,26 @@ export const saveSchema=z.object({state:caseSchema,expectedRevision:revision}).s
 export const MAX_CASE_BODY=1024*1024;
 export const MAX_FILE_BYTES=20*1024*1024;
 export function validUploadName(name:string):boolean{return /\.(pdf|docx|txt|md|markdown|csv|json|jpe?g|png)$/i.test(name)&&name.length>0&&name.length<=250&&!/[\x00-\x1F]/.test(name);}
+export function validateUploadedFileBytes(bytes:Uint8Array,name:string):string|null{
+  if(!bytes.length)return 'The document is empty. Choose a file containing evidence.';
+  const starts=(sig:number[])=>sig.every((v,i)=>bytes[i]===v);
+  // Reject Windows PE, ELF, Mach-O executables and shell scripts regardless of extension.
+  if(starts([0x4d,0x5a])||starts([0x7f,0x45,0x4c,0x46])||starts([0xfe,0xed,0xfa,0xce])||starts([0xcf,0xfa,0xed,0xfe])||starts([0x23,0x21])){
+    return 'Executable files and scripts are not allowed.';
+  }
+  const ext=name.split('.').pop()?.toLowerCase()||'';
+  if(ext==='docx'&&starts([0x50,0x4b,0x03,0x04])){
+    const ascii=new TextDecoder('latin1').decode(bytes.subarray(0,Math.min(bytes.length,512*1024)));
+    if(/vbaProject\.bin|macro|activex/i.test(ascii))return 'Macro-enabled Office documents are not allowed.';
+  }
+  if(['txt','md','markdown','csv','json'].includes(ext)){
+    if(bytes.includes(0))return 'Binary files cannot be uploaded as text documents.';
+    try{
+      new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    }catch{return 'Text files must be valid UTF-8.';}
+  }
+  return null;
+}
 export function safeFilename(name:string):string{return name.replace(/^.*[\\/]/,'').replace(/[\x00-\x1F]/g,'').slice(0,250);}
 export async function readLimitedBody(request:Request,limit:number):Promise<Uint8Array|null>{
   if(!request.body)return new Uint8Array();
