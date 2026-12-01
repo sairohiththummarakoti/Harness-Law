@@ -98,6 +98,13 @@ Resources:
                   - Name: prefix
                     Value: "cases/"
             Queue: !GetAtt EvidenceProcessingQueue.Arn
+          - Event: "s3:ObjectCreated:*"
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: "users/"
+            Queue: !GetAtt EvidenceProcessingQueue.Arn
 
   ProcessingLogGroup:
     Type: AWS::Logs::LogGroup
@@ -140,7 +147,9 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:HeadObject]
-                Resource: !Sub "${EvidenceBucket.Arn}/cases/*"
+                Resource:
+                  - !Sub "${EvidenceBucket.Arn}/cases/*"
+                  - !Sub "${EvidenceBucket.Arn}/users/*"
               - Effect: Allow
                 Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
                 Resource: !GetAtt EvidenceProcessingQueue.Arn
