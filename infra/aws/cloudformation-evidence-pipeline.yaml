@@ -1,5 +1,5 @@
-AWSTemplateFormatVersion: '2010-09-09'
 Description: HarnessLAW Evidence Storage (S3 SSE-KMS + Versioning) and Async Processing Pipeline (SQS + ECS Fargate + CloudWatch)
+AWSTemplateFormatVersion: '2010-09-09'
 
 Parameters:
   Environment:
@@ -25,6 +25,17 @@ Resources:
               AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root"
             Action: "kms:*"
             Resource: "*"
+          - Sid: AllowS3ToEncryptSqsNotifications
+            Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action:
+              - kms:GenerateDataKey*
+              - kms:Decrypt
+            Resource: "*"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
 
   EvidenceDeadLetterQueue:
     Type: AWS::SQS::Queue
