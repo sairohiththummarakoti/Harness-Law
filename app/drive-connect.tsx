@@ -301,21 +301,27 @@ export default function DriveConnect({ userId, returnTo, disabled = false, compa
       };
       const pickerApi = (window as unknown as { google?: { picker?: PickerApi } }).google?.picker;
       if (!pickerApi) throw new Error("Google Picker is unavailable.");
-      const picked = await new Promise<PickerDoc[]>((resolve) => {
-        const view = new pickerApi.DocsView(pickerApi.ViewId.DOCS);
-        view.setIncludeFolders(false);
-        view.setSelectFolderEnabled(false);
-        const builder = new pickerApi.PickerBuilder();
-        builder.setAppId(appId);
-        builder.setOAuthToken(accessToken);
-        builder.addView(view);
-        builder.enableFeature(pickerApi.Feature.MULTISELECT_ENABLED);
-        builder.setCallback((data) => {
-          if (data.action === pickerApi.Action.PICKED) resolve(data.docs ?? []);
-          else if (data.action === pickerApi.Action.CANCEL) resolve([]);
+      if (dialog.current?.open) dialog.current.close();
+      let picked: PickerDoc[] = [];
+      try {
+        picked = await new Promise<PickerDoc[]>((resolve) => {
+          const view = new pickerApi.DocsView(pickerApi.ViewId.DOCS);
+          view.setIncludeFolders(false);
+          view.setSelectFolderEnabled(false);
+          const builder = new pickerApi.PickerBuilder();
+          builder.setAppId(appId);
+          builder.setOAuthToken(accessToken);
+          builder.addView(view);
+          builder.enableFeature(pickerApi.Feature.MULTISELECT_ENABLED);
+          builder.setCallback((data) => {
+            if (data.action === pickerApi.Action.PICKED) resolve(data.docs ?? []);
+            else if (data.action === pickerApi.Action.CANCEL) resolve([]);
+          });
+          builder.build().setVisible(true);
         });
-        builder.build().setVisible(true);
-      });
+      } finally {
+        if (dialog.current && !dialog.current.open) dialog.current.showModal();
+      }
       if (!picked.length) return;
       let completed = 0;
       for (const file of picked) {
