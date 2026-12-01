@@ -45,9 +45,9 @@ function Picker({ label, placeholder, options, selected, multiple = false, disab
   }
   return <div className={styles.picker} ref={container}>
     <span className={styles.pickerLabel}>{label}</span>
-    <details open={open} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setOpen(false); setQuery(""); summary.current?.focus(); } }}>
-      <summary ref={summary} aria-disabled={disabled} aria-controls={optionId} aria-expanded={open} onClick={event => { event.preventDefault(); if (!disabled) setOpen(value => !value); }}><span>{chosen.length ? multiple ? `${chosen.length} selected` : chosen[0].label : placeholder}</span><ChevronDown size={20} aria-hidden="true" /></summary>
-      <div className={styles.pickerPanel} id={optionId}>
+    <div className={styles.pickerBox} data-open={open || undefined} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setOpen(false); setQuery(""); summary.current?.focus(); } }}>
+      <button ref={summary as React.RefObject<HTMLButtonElement>} type="button" className={styles.pickerTrigger} disabled={disabled} aria-controls={optionId} aria-expanded={open} onClick={() => { if (!disabled) setOpen(value => !value); }}><span>{chosen.length ? multiple ? `${chosen.length} selected` : chosen[0].label : placeholder}</span><ChevronDown size={20} aria-hidden="true" /></button>
+      {open && <div className={styles.pickerPanel} id={optionId}>
         <div className={styles.search}><Search size={18} aria-hidden="true" /><label className={styles.srOnly} htmlFor={searchId}>Search {label.toLowerCase()}</label><input id={searchId} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={`Search ${label.toLowerCase()}`} autoComplete="off" disabled={disabled} /></div>
         <div className={styles.pickerOptions} role="group" aria-label={label}>
           {filtered.map(option => multiple ? <label key={option.value} className={`${styles.pickerOption} ${selected.includes(option.value) ? styles.pickerSelected : ""}`}>
@@ -60,8 +60,8 @@ function Picker({ label, placeholder, options, selected, multiple = false, disab
           {!filtered.length && <p className={styles.noResults}>No matches. Try a different search.</p>}
         </div>
         {multiple && <button className={styles.pickerDone} type="button" onClick={() => { setOpen(false); setQuery(""); summary.current?.focus(); }}>Done selecting</button>}
-      </div>
-    </details>
+      </div>}
+    </div>
     {multiple && chosen.length > 0 && <ul className={styles.chips} aria-label={`Selected ${label.toLowerCase()}`}>{chosen.map(option => <li key={option.value}><span>{option.label}</span><button type="button" disabled={disabled} aria-label={`Remove ${option.label}`} onClick={() => onChoose(option.value)}><X size={14} /></button></li>)}</ul>}
   </div>;
 }
