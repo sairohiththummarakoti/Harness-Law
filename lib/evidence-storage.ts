@@ -210,7 +210,10 @@ export async function handleEvidenceUpload(request: Request, deps: EvidenceStora
       return conflict('The file is stored, but your case changed before it could be attached. Review the latest case and retry this file.', latest, latest?.id !== caseId ? 'case_changed' : 'revision_conflict');
     }
     return json({ document: rawDocument, state: final.state, revision: final.state.revision }, 201);
-  } catch { return error('The upload could not be completed. Retry the same file.', 503, 'upload_failed'); }
+  } catch (err) {
+    console.error('[evidence-upload-error]', err instanceof Error ? `${(err as { code?: string }).code || err.name}: ${err.message}` : String(err));
+    return error('The upload could not be completed. Retry the same file.', 503, 'upload_failed');
+  }
 }
 
 export function attachmentDisposition(name: string): string {

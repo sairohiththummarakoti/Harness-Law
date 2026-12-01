@@ -79,7 +79,7 @@ export async function handleDriveCallback(request:Request,deps:DriveDependencies
     const tokens=await exchangeToken(config,{grant_type:'authorization_code',code,redirect_uri:stored.callback,code_verifier:stored.verifier},deps.fetch), identity=await providerIdentity(config.provider,tokens.accessToken,deps.fetch),now=Math.floor(Date.now()/1000),id=`drv-${crypto.randomUUID()}`;
     const row:DriveConnection={id,owner_id:userId,provider:config.provider,display_name:'',scope:'whole_drive',root_id:identity.root.id,root_name:identity.root.name,drive_id:identity.root.driveId,account_id:identity.accountId,account_label:identity.accountLabel,token_ciphertext:'',token_expires_at:tokens.expiresAt,status:'pending',case_id:null,evidence_folder_id:null,created_at:now,updated_at:now};row.token_ciphertext=await seal(tokens,secret,context(row));await deps.repository.insert(row);
     return redirect('driveConnection',id);
-  }catch(error){return redirect('driveError',error instanceof DriveError?error.message:'Could not connect the drive. Please try again.');}
+  }catch(error){console.error('[drive-callback-error]',error instanceof Error?`${error.name}: ${error.message}`:String(error));return redirect('driveError',error instanceof DriveError?error.message:'Could not connect the drive. Please try again.');}
 }
 export async function handleDriveList(request:Request,deps:DriveDependencies){try{const userId=await owner(request,deps);return authJson({drives:(await deps.repository.list(userId)).map(row=>publicConnection(row))});}catch(error){return fail(error);}}
 export async function handleDriveBrowse(request:Request,deps:DriveDependencies){

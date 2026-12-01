@@ -52,7 +52,16 @@ export async function providerIdentity(provider: DriveProvider, token: string, f
   const data = provider === 'google_drive' ? await fetchJson('https://www.googleapis.com/oauth2/v3/userinfo', token, fetcher) : await fetchJson(`${graphBase}/me?$select=id,displayName,mail,userPrincipalName`, token, fetcher);
   const accountId = provider === 'google_drive' ? data.sub : data.id;
   if (typeof accountId !== 'string' || !accountId || accountId.length > 300) throw new DriveError('The connected account could not be verified.');
-  const root = await getItem(provider, token, 'root', null, fetcher);
+  let root: DriveItem;
+  try {
+    root = await getItem(provider, token, 'root', null, fetcher);
+  } catch (err) {
+    if (provider === 'google_drive' && err instanceof DriveError && err.status === 403) {
+      root = { id: 'root', name: 'Google Drive', isFolder: true, mimeType: 'application/vnd.google-apps.folder', size: 0, modifiedTime: null, parentId: null, driveId: null, shortcut: false };
+    } else {
+      throw err;
+    }
+  }
   if (!root.isFolder || root.shortcut || provider === 'onedrive' && !validItemId(root.driveId)) throw new DriveError('The cloud drive could not be verified.');
   return { accountId, accountLabel: String(data.email || data.mail || data.userPrincipalName || data.displayName || 'Connected account').slice(0, 300), root };
 }
