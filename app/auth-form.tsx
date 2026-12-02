@@ -259,7 +259,7 @@ export default function AuthForm({ mode, providers, legalNotice }: { mode: AuthM
 
     const form = new FormData(event.currentTarget);
     const data: Record<string, FormDataEntryValue | boolean> = Object.fromEntries(form.entries());
-    const action = mode === "signup" ? "register" : mode === "signin" ? "login" :
+    const action = mode === "signup" ? "prepare-register" : mode === "signin" ? "login" :
       mode === "forgot" ? "forgot" : mode === "verify" ? "verify" : mode === "email-change" ? "email-change" : "reset";
     if (typeof data.email === "string") {
       data.email = data.email.trim();
@@ -284,10 +284,17 @@ export default function AuthForm({ mode, providers, legalNotice }: { mode: AuthM
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       });
-      const result = await response.json() as { code?: string; error?: string; message?: string; redirectTo?: string; testOnlyLink?: string };
+      const result = await response.json() as { code?: string; error?: string; message?: string; redirectTo?: string; testOnlyLink?: string; pendingToken?: string; name?: string; email?: string };
       if (!response.ok) {
         setErrorCode(result.code || "");
         throw new Error(result.error || "Please try again.");
+      }
+      if (mode === "signup" && result.pendingToken) {
+        window.sessionStorage.setItem("harness_pending_registration", JSON.stringify({
+          pendingToken: result.pendingToken,
+          name: result.name || (typeof data.name === "string" ? data.name : ""),
+          email: result.email || (typeof data.email === "string" ? data.email : ""),
+        }));
       }
       if (result.redirectTo) {
         location.assign(result.redirectTo);

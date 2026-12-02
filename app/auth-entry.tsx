@@ -11,7 +11,7 @@ export default function AuthEntry({ user, mode = "signup", googleEnabled = false
   const signingIn = mode === "signin";
   return <div className={`${styles.entry} ${styles.splitEntry}`}>
     <aside className={styles.authStory} aria-labelledby="auth-story-title">
-      <a className={styles.storyBrand} href="/" aria-label="Harness Law home"><BrandLogo inverse /></a>
+      <a className={styles.storyBrand} href={user ? "/workspace" : "/"} aria-label={user ? "Harness Law workspace" : "Harness Law home"}><BrandLogo inverse /></a>
       <img className={styles.storyArtwork} src="/images/harness-horizon.webp" alt="" width={1254} height={1254} />
       <div className={styles.storyCopy}>
         <p className={styles.storyEyebrow}>YOUR NEXT CHAPTER</p>

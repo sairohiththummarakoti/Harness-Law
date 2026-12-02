@@ -19,7 +19,7 @@ export default async function AdminPage() {
     if (access) return <AdminDashboard viewer={{ userId: user!.userId, email: user!.email, displayName: user!.displayName, role: access.role }} />;
   } catch { unavailable = true; }
   return <main className={styles.shell}>
-    <a className={styles.brand} href="/"><BrandLogo inverse /></a>
+    <a className={styles.brand} href={user ? "/workspace" : "/"}><BrandLogo inverse /></a>
     <section className={styles.card}>
       <span className={styles.eyebrow}>HARNESS LAW ADMIN</span>
       <h1>{unavailable ? 'The portal is temporarily unavailable.' : user ? 'This account does not have admin access.' : 'Sign in to continue.'}</h1>

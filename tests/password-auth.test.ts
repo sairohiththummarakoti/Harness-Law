@@ -16,6 +16,9 @@ function fixture(){
   sqlite.exec(readFileSync(new URL('../drizzle/0000_same_leopardon.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../drizzle/0001_integration_cases.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../drizzle/0002_google_signin.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('../drizzle/0003_puzzling_mephistopheles.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('../drizzle/0005_fresh_wild_pack.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('../drizzle/0009_tough_nico_minoru.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../drizzle/0010_thankful_midnight.sql',import.meta.url),'utf8'));
   sqlite.exec(readFileSync(new URL('../drizzle/0011_account_storage_consent.sql',import.meta.url),'utf8'));
   const db={
@@ -451,5 +454,47 @@ test('Firebase accounts cannot change only their local email or use a stale loca
   f.sqlite.prepare('INSERT INTO email_challenges (token_hash,user_id,purpose,expires_at,created_at) VALUES (?,?,?,?,?)').run(await tokenHash(staleToken),'password:firebase-user-a','email-change',now+600,now);
   assert.equal((await send(f,'email-change',{token:staleToken})).status,400);
   assert.equal(f.sqlite.prepare('SELECT email FROM password_accounts').get()?.email,f.remote.email);
+ }finally{f.sqlite.close();}
+});
+
+test('deferred registration does not create account or case until all 4 intake steps complete',async()=>{
+ const f=fixture();try{
+  const prepared=await handlePasswordAuth(new Request(`${origin}/api/auth/email/prepare-register`,{
+    method:'POST',
+    headers:{origin,'content-type':'application/json'},
+    body:JSON.stringify({name:'Alice Test',email:'alice@example.test',password:'correct horse battery staple',acceptedTerms:true,acceptedStorage:true,consentVersion:STORAGE_CONSENT_VERSION,turnstileToken:'ok'}),
+  }),f.env as never,'prepare-register');
+  assert.equal(prepared.status,200);
+  const prepBody=await prepared.json() as {ok:boolean;pendingToken:string;redirectTo:string};
+  assert.equal(prepBody.ok,true);
+  assert.equal(prepBody.redirectTo,'/onboarding');
+  assert.ok(prepBody.pendingToken);
+  assert.equal((f.sqlite.prepare('SELECT count(*) AS n FROM password_accounts').get() as {n:number}).n,0);
+  assert.equal((f.sqlite.prepare('SELECT count(*) AS n FROM cases').get() as {n:number}).n,0);
+
+  const incomplete=await handlePasswordAuth(new Request(`${origin}/api/auth/email/complete-register`,{
+    method:'POST',
+    headers:{origin,'content-type':'application/json'},
+    body:JSON.stringify({pendingToken:prepBody.pendingToken,answers:{fullName:'Alice Test',email:'alice@example.test'}}),
+  }),f.env as never,'complete-register');
+  assert.equal(incomplete.status,422);
+  assert.equal((f.sqlite.prepare('SELECT count(*) AS n FROM password_accounts').get() as {n:number}).n,0);
+
+  const completed=await handlePasswordAuth(new Request(`${origin}/api/auth/email/complete-register`,{
+    method:'POST',
+    headers:{origin,'content-type':'application/json'},
+    body:JSON.stringify({
+      pendingToken:prepBody.pendingToken,
+      answers:{
+        fullName:'Alice Test',preferredName:'',email:'alice@example.test',phone:'+1 555 0100',priorNames:'',
+        helpFor:'myself',visaType:'eb1a',birthCountry:'US',birthCountryOther:'',residenceCountry:'US',
+        citizenships:['US'],address:'100 Main St, Austin, TX 78701, USA',fieldCategory:'sciences',field:'AI research',
+      },
+    }),
+  }),f.env as never,'complete-register');
+  assert.equal(completed.status,202);
+  assert.equal((f.sqlite.prepare('SELECT count(*) AS n FROM password_accounts').get() as {n:number}).n,1);
+  assert.equal((f.sqlite.prepare('SELECT count(*) AS n FROM cases').get() as {n:number}).n,1);
+  assert.ok((f.sqlite.prepare('SELECT core_completed_at FROM account_intake_entries').get() as {core_completed_at:string|null})?.core_completed_at);
  }finally{f.sqlite.close();}
 });

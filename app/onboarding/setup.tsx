@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, FileCheck2, FolderOpen, Loader2, Search, ShieldCheck, UserRound, X } from "lucide-react";
 import { createEmptyCase, type CaseState } from "@/lib/model";
-import { applyIntakeStep, currentIntakeAnswers, currentIntakeStep, getIntakeSteps, INTAKE_STEP_FIELDS, type IntakeAnswers, type CurrentIntakeStep } from "@/lib/intake";
+import { applyIntakeStep, currentIntakeAnswers, currentIntakeStep, getIntakeSteps, intakeStepError, INTAKE_STEP_FIELDS, type IntakeAnswers, type CurrentIntakeStep } from "@/lib/intake";
 import { fieldCategories, INTAKE_STEP_LABELS, VISA_OPTIONS, USCIS_EB1_URL, USCIS_O1_URL } from "@/lib/intake-catalog";
 import { BIRTH_COUNTRIES, CITIZENSHIP_OPTIONS, COUNTRIES, countryName } from "@/lib/countries";
 import { requestCase } from "@/lib/case-request";
@@ -66,7 +66,7 @@ function Picker({ label, placeholder, options, selected, multiple = false, disab
   </div>;
 }
 
-export default function Onboarding({ accountName, initialName, initialEmail, signInPath, accountId, editMode = false }: { accountName: string; initialName: string; initialEmail: string; signInPath: string; accountId: string; editMode?: boolean }) {
+export default function Onboarding({ accountName, initialName, initialEmail, signInPath, accountId, editMode = false, pendingRegistration = false }: { accountName: string; initialName: string; initialEmail: string; signInPath: string; accountId: string; editMode?: boolean; pendingRegistration?: boolean }) {
   const [caseState, setCaseState] = useState<CaseState | null>(null);
   const [answers, setAnswers] = useState<IntakeAnswers>(() => currentIntakeAnswers(createEmptyCase(), initialName, initialEmail));
   const [step, setStep] = useState<CurrentIntakeStep>("profile");
@@ -76,6 +76,8 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
   const [sessionExpired, setSessionExpired] = useState(false);
   const [conflict, setConflict] = useState<CaseState | null>(null);
   const [conflictNeedsLoad, setConflictNeedsLoad] = useState(false);
+  const [pendingInfo, setPendingInfo] = useState<{ pendingToken: string; name: string; email: string } | null>(null);
+  const [registrationDone, setRegistrationDone] = useState<{ message: string; testOnlyLink?: string } | null>(null);
   const saveInFlight = useRef(false);
   const savedAnswers = useRef<IntakeAnswers | null>(null);
   const currentAnswers = useRef(answers);
@@ -87,9 +89,9 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
     setCaseState(state); savedAnswers.current = saved; setAnswers(saved);
     const savedStep = currentIntakeStep(state);
     const sequence = getIntakeSteps();
-    setStep(requestedStep && sequence.indexOf(requestedStep) <= sequence.indexOf(savedStep) ? requestedStep : editMode ? "profile" : savedStep);
+    setStep(requestedStep && sequence.indexOf(requestedStep) <= sequence.indexOf(savedStep) ? requestedStep : "profile");
     setConflict(null); setConflictNeedsLoad(false);
-  }, [answersFromCase, editMode]);
+  }, [answersFromCase]);
   const loadCase = useCallback(async (signal?: AbortSignal) => {
     setLoading(true); setError(""); setSessionExpired(false);
     try {
@@ -103,7 +105,31 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
     } catch (cause) { if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "We couldn’t open your saved answers."); }
     finally { if (!signal?.aborted) setLoading(false); }
   }, [accountId, adoptSaved]);
-  useEffect(() => { const controller = new AbortController(); void loadCase(controller.signal); return () => controller.abort(); }, [loadCase]);
+  useEffect(() => {
+    if (pendingRegistration) {
+      try {
+        const raw = window.sessionStorage.getItem("harness_pending_registration");
+        const parsed = raw ? JSON.parse(raw) as { pendingToken?: string; name?: string; email?: string } : null;
+        if (!parsed?.pendingToken || !parsed.email) {
+          window.location.replace("/signup");
+          return;
+        }
+        const info = { pendingToken: parsed.pendingToken, name: parsed.name || "", email: parsed.email };
+        const empty = createEmptyCase();
+        const initial = currentIntakeAnswers(empty, info.name, info.email);
+        setPendingInfo(info);
+        setCaseState(empty);
+        savedAnswers.current = initial;
+        setAnswers(initial);
+        setStep("profile");
+        setLoading(false);
+      } catch {
+        window.location.replace("/signup");
+      }
+      return;
+    }
+    const controller = new AbortController(); void loadCase(controller.signal); return () => controller.abort();
+  }, [loadCase, pendingRegistration]);
   useEffect(() => { if (!loading && caseState) { heading.current?.focus({ preventScroll: true }); window.scrollTo({ top: 0, behavior: "instant" }); } }, [step, loading, !!caseState]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -128,10 +154,59 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
     event?.preventDefault();
     const base = latest ?? caseState;
     if (!base || saveInFlight.current || conflictNeedsLoad || (conflict && !latest)) return;
+
+    if (!editMode && step !== "field") {
+      const stepError = intakeStepError(answers, step);
+      if (stepError) { setError(stepError); return; }
+      const updated = applyIntakeStep(base, step, answers);
+      setCaseState(updated);
+      setError("");
+      const sequence = getIntakeSteps();
+      setStep(sequence[Math.min(sequence.indexOf(step) + 1, sequence.length - 1)]);
+      return;
+    }
+
+    if (pendingRegistration && step === "field") {
+      const stepError = intakeStepError(answers, step);
+      if (stepError) { setError(stepError); return; }
+      if (!pendingInfo?.pendingToken) { window.location.replace("/signup"); return; }
+      saveInFlight.current = true; setSaving(true); setError(""); setSessionExpired(false);
+      try {
+        const response = await fetch("/api/auth/email/complete-register", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pendingToken: pendingInfo.pendingToken, answers }),
+        });
+        const result = await response.json() as { code?: string; error?: string; message?: string; testOnlyLink?: string };
+        if (!response.ok) {
+          if (response.status === 401) {
+            window.sessionStorage.removeItem("harness_pending_registration");
+            setSessionExpired(true);
+          }
+          throw new Error(result.error || "We couldn’t complete your registration. Please try again.");
+        }
+        window.sessionStorage.removeItem("harness_pending_registration");
+        savedAnswers.current = answers;
+        currentAnswers.current = answers;
+        setRegistrationDone({ message: result.message || "Check your email for a verification code or link.", testOnlyLink: result.testOnlyLink });
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "We couldn’t complete your registration.");
+      } finally {
+        saveInFlight.current = false; setSaving(false);
+      }
+      return;
+    }
+
     saveInFlight.current = true; setSaving(true); setError(""); setSessionExpired(false);
     const previous = savedAnswers.current;
     try {
-      const updated = applyIntakeStep(base, step, answers);
+      let updated = base;
+      if (!editMode) {
+        for (const s of getIntakeSteps()) updated = applyIntakeStep(updated, s, answers);
+      } else {
+        updated = applyIntakeStep(base, step, answers);
+      }
       const response = await requestCase({ method: "PUT", headers: { "Content-Type": "application/json", "X-Harness-Account": accountId }, body: JSON.stringify({ state: updated, expectedRevision: base.revision }) });
       const result = response.data;
       if (response.status === 409) {
@@ -169,19 +244,27 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
   const selectedCategory = categories.find(category => category.id === answers.fieldCategory);
   const conflictCanRetry = !!conflict && sequence.indexOf(step) <= sequence.indexOf(currentIntakeStep(conflict));
 
+  const effectiveName = pendingInfo?.name || accountName;
+  const effectiveEmail = pendingInfo?.email || initialEmail;
+
   return <div className={styles.setup}>
     <a className={styles.skipLink} href="#intake-form">Skip to intake</a>
     <main className={styles.main}>
       <section className={styles.content}>
-        <header className={styles.header}><span className={styles.brand}><BrandLogo /></span>{editMode && <a className={styles.headerBack} href="/workspace?view=overview" onClick={event => { if (saving) event.preventDefault(); }} aria-disabled={saving}><ArrowLeft size={16} /><span>Back to overview</span></a>}</header>
+        <header className={styles.header}><a className={styles.brand} href={pendingRegistration ? "/" : "/workspace"} aria-label={pendingRegistration ? "Harness Law home" : "Harness Law workspace"}><BrandLogo /></a>{editMode && <a className={styles.headerBack} href="/workspace?view=overview" onClick={event => { if (saving) event.preventDefault(); }} aria-disabled={saving}><ArrowLeft size={16} /><span>Back to overview</span></a>}</header>
         <div className={styles.contentInner} id="intake-form" tabIndex={-1}>
           <div className={styles.progressHeader}><span>{editMode ? "YOUR INTAKE" : "A LITTLE ABOUT YOU"}</span><span>Step {position + 1} of 4</span></div>
           <div className={styles.progressTrack} role="progressbar" aria-label="Intake progress" aria-valuemin={0} aria-valuemax={4} aria-valuenow={position + 1} aria-valuetext={`Step ${position + 1} of 4: ${INTAKE_STEP_LABELS[step]}`}>{sequence.map((item, index) => <span key={item} className={index <= position ? styles.filledSegment : undefined} />)}</div>
           {loading && <section className={styles.loading} aria-live="polite"><Loader2 className={styles.spinner} size={28} /><h1>Getting your intake ready…</h1><p>We’ll pick up from your saved answers.</p></section>}
-          {!loading && !caseState && <section className={styles.loadError}><h1>Let’s try that again.</h1><p role="alert">{error}</p>{sessionExpired ? <a className={styles.primary} href={signInPath} target="_top">Sign in to your account</a> : <button className={styles.primary} onClick={() => void loadCase()}>Retry loading your answers</button>}</section>}
-          {!loading && caseState && <form onSubmit={event => void saveStep(event)} className={styles.card}>
-            <div className={styles.cardTop}><span className={styles.sectionLabel}>{INTAKE_STEP_LABELS[step]}</span><span className={styles.savedLabel}>{!hasChanges && <Check size={14} />}{saving ? "Saving…" : hasChanges ? "Unsaved answers" : caseState.intake ? "Progress saved" : "Signed in"}</span></div>
-            <div className={styles.stepHeading}><h1 ref={heading} tabIndex={-1}>{step === "profile" && !editMode ? accountGreeting(accountName) : headings[step].title}</h1><p>{headings[step].description}</p></div>
+          {!loading && registrationDone && <section className={styles.card}>
+            <div className={styles.stepHeading}><h1>Check your email to verify your account.</h1><p>{registrationDone.message}</p></div>
+            {registrationDone.testOnlyLink && <p className={styles.helpText}><a href={registrationDone.testOnlyLink}>Open verification link</a></p>}
+            <div className={styles.actions}><div className={styles.actionButtons}><a className={styles.primary} href="/signin">Go to sign in</a></div></div>
+          </section>}
+          {!loading && !registrationDone && !caseState && <section className={styles.loadError}><h1>Let’s try that again.</h1><p role="alert">{error}</p>{sessionExpired ? <a className={styles.primary} href={signInPath} target="_top">Sign in to your account</a> : <button className={styles.primary} onClick={() => void loadCase()}>Retry loading your answers</button>}</section>}
+          {!loading && !registrationDone && caseState && <form onSubmit={event => void saveStep(event)} className={styles.card}>
+            <div className={styles.cardTop}><span className={styles.sectionLabel}>{INTAKE_STEP_LABELS[step]}</span><span className={styles.savedLabel}>{!hasChanges && <Check size={14} />}{saving ? "Saving…" : !editMode ? "Completes on Step 4" : hasChanges ? "Unsaved answers" : caseState.intake ? "Progress saved" : "Signed in"}</span></div>
+            <div className={styles.stepHeading}><h1 ref={heading} tabIndex={-1}>{step === "profile" && !editMode ? accountGreeting(effectiveName) : headings[step].title}</h1><p>{headings[step].description}</p></div>
             <fieldset className={styles.fields} disabled={blocked}>
               <legend className={styles.srOnly}>{INTAKE_STEP_LABELS[step]}</legend>
               {step === "profile" && <>
@@ -219,11 +302,11 @@ export default function Onboarding({ accountName, initialName, initialEmail, sig
             </fieldset>
             {error && <div className={styles.error} role="alert"><p>{error}</p>{sessionExpired && <a href={signInPath} target="_top">Sign in again</a>}{conflictNeedsLoad && <button type="button" disabled={saving} onClick={() => void loadLatestForComparison()}>Load latest saved answers</button>}</div>}
             {conflict && <section className={styles.conflict} aria-label="Compare saved intake"><h2>This case has newer answers</h2><dl>{INTAKE_STEP_FIELDS[step].map(key => <div key={key}><dt>{key.replace(/([A-Z])/g, " $1")}</dt><dd>{String(answersFromCase(conflict)[key] ?? "Not added")}</dd></div>)}</dl><p>Your draft remains above. Use the saved answers, or keep this step’s answers and retry. Other steps stay unchanged.</p><div className={styles.conflictActions}><button type="button" className={styles.secondary} onClick={() => { adoptSaved(conflict, step); setError(""); }}>Use saved answers</button>{conflictCanRetry && <button type="button" className={styles.primary} disabled={saving} onClick={() => void saveStep(undefined, conflict)}>Keep this step and retry</button>}</div></section>}
-            <div className={styles.actions}><div className={styles.actionButtons}>{position > 0 && <button type="button" className={styles.back} disabled={blocked} onClick={() => { setStep(sequence[position - 1]); setError(""); }}><ArrowLeft size={16} />Back</button>}<button type="submit" className={styles.primary} disabled={blocked}>{saving ? <><Loader2 className={styles.spinner} size={17} />Saving…</> : <>{step === "field" ? "Continue to evidence" : "Next"}<ArrowRight size={17} /></>}</button></div></div>
-            <p className={styles.saveNote}>All four steps are required. Each step saves when you choose Next. These details also update your profile.</p>
+            <div className={styles.actions}><div className={styles.actionButtons}>{position > 0 && <button type="button" className={styles.back} disabled={blocked} onClick={() => { setStep(sequence[position - 1]); setError(""); }}><ArrowLeft size={16} />Back</button>}<button type="submit" className={styles.primary} disabled={blocked}>{saving ? <><Loader2 className={styles.spinner} size={17} />Saving…</> : <>{step === "field" ? (pendingRegistration ? "Create account" : "Continue to evidence") : "Next"}<ArrowRight size={17} /></>}</button></div></div>
+            <p className={styles.saveNote}>{editMode ? "All four steps are required. Each step saves when you choose Next. These details also update your profile." : "All four steps are required. Your account and intake are saved only after all four steps are completed."}</p>
           </form>}
         </div>
-        <footer className={styles.footer}><ShieldCheck size={15} /><span>Private to your account{initialEmail && <span className={styles.accountEmail}> · {initialEmail}</span>}</span></footer>
+        <footer className={styles.footer}><ShieldCheck size={15} /><span>Private to your account{effectiveEmail && <span className={styles.accountEmail}> · {effectiveEmail}</span>}</span></footer>
       </section>
       <aside className={styles.journey} aria-label="Build with confidence">
         <div className={styles.journeyInner}>

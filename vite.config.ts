@@ -6,7 +6,7 @@ const DEFAULT_D1_DATABASE_ID = "00000000-0000-4000-8000-000000000000";
 
 const localBindingConfig = {
   main: "./worker/index.ts",
-  compatibility_flags: ["nodejs_compat", "fetch_redirect_error"],
+  compatibility_flags: ["nodejs_compat"],
   send_email: [{ name: "EMAIL" }],
   vars: {
     HARNESS_MAIL_MODE: process.env.HARNESS_MAIL_MODE || "local",

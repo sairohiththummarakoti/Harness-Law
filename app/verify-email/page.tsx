@@ -1,14 +1,17 @@
 import AuthForm from '../auth-form';
 import { BrandLogo } from "@/components/brand-logo";
+import { getAppUser } from '../auth';
 import styles from '../entry.module.css';
 
+export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Verify your email · Harness Law' };
 
-export default function VerifyEmail() {
+export default async function VerifyEmail() {
+  const user = await getAppUser();
   return (
     <div className={styles.entry}>
       <header className={styles.header}>
-        <a className={styles.brand} href="/" aria-label="Harness Law home"><BrandLogo /></a>
+        <a className={styles.brand} href={user ? '/workspace' : '/'} aria-label={user ? 'Harness Law workspace' : 'Harness Law home'}><BrandLogo /></a>
         <a className={styles.homeLink} href="/signin">Sign in</a>
       </header>
       <main className={styles.authLayout}>

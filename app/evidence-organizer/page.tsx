@@ -1,6 +1,9 @@
 import { Cloud, Files, FolderOpen, Link2, PencilLine, SearchCheck } from "lucide-react";
 import { PublicProductPage, ProductCallout, ProductSection } from "@/components/public-product-page";
 import { publicPageMetadata } from "@/lib/seo";
+import { getAppUser } from "../auth";
+
+export const dynamic = "force-dynamic";
 
 export const metadata = publicPageMetadata({
   title: "EB-1A Evidence Organizer | Harness Law",
@@ -8,8 +11,9 @@ export const metadata = publicPageMetadata({
   path: "/evidence-organizer",
 });
 
-export default function EvidenceOrganizerPage() {
-  return <PublicProductPage activePage="evidence-organizer" eyebrow="YOUR EVIDENCE LIBRARY" title="Every document has context." accent="Keep the pieces connected." intro="An EB-1A preparation workspace can bring together years of material. Harness Law gives you a folder-based evidence library, so you can find a document, understand where it belongs, and use it while developing your case.">
+export default async function EvidenceOrganizerPage() {
+  const user = await getAppUser();
+  return <PublicProductPage signedIn={!!user} activePage="evidence-organizer" eyebrow="YOUR EVIDENCE LIBRARY" title="Every document has context." accent="Keep the pieces connected." intro="An EB-1A preparation workspace can bring together years of material. Harness Law gives you a folder-based evidence library, so you can find a document, understand where it belongs, and use it while developing your case.">
     <ProductSection title="Start with a structure you recognize" icon={FolderOpen}>
       <p>Create folders around the material you have, such as publications, awards, or employment history. Upload supported files individually or choose Upload folder to retain the folder structure. Clear names help you recognize a source before opening it.</p>
     </ProductSection>

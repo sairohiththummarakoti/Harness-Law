@@ -22,8 +22,8 @@ const questions: { id?: string; q: string; a: string }[] = [
   { q: "Does Harness Law provide legal advice or file my petition?", a: "No. This is a preparation workspace, not legal advice, a determination of eligibility, or an attorney service. Live AI drafting, document extraction, official form assembly, and petition filing are not connected. A qualified immigration attorney can advise you on your individual circumstances." },
 ];
 
-function Brand({ prominent = false }: { prominent?: boolean }) {
-  return <a className={`${styles.brand} ${prominent ? styles.headerBrand : ""}`} href="/" aria-label="Harness Law home"><BrandLogo inverse /></a>;
+function Brand({ prominent = false, signedIn = false }: { prominent?: boolean; signedIn?: boolean }) {
+  return <a className={`${styles.brand} ${prominent ? styles.headerBrand : ""}`} href={signedIn ? "/workspace" : "/"} aria-label={signedIn ? "Harness Law workspace" : "Harness Law home"}><BrandLogo inverse /></a>;
 }
 
 function ProductPreview() {
@@ -123,7 +123,7 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
     <a className={styles.skipLink} href="#main-content">Skip to content</a>
     <header className={styles.cinematicHeader}>
       <div className={styles.cinematicNav}>
-        <Brand prominent />
+        <Brand prominent signedIn={signedIn} />
         <nav className={styles.audienceNav} aria-label="Main navigation"><a href="#how-it-works">How it works</a><a href="#about">Features</a><a href="#faqs">FAQs</a></nav>
         <div className={styles.cinematicActions}><a className={styles.accountButton} href={accountHref}>{accountLabel}</a><button type="button" className={styles.cinematicMenuButton} aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={menuOpen} aria-controls="mobile-navigation" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button></div>
       </div>
@@ -158,6 +158,6 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
       <section id="faqs" className={`${styles.container} ${styles.faqSection}`} aria-labelledby="faq-title"><div><p className={styles.eyebrow}>A FEW THINGS TO KNOW</p><h2 id="faq-title">A little more<br />{' '}clarity.</h2><p>Before you take the first step.</p></div><div className={styles.faqList}>{questions.map(item => <details key={item.q} id={item.id} className={styles.faq}><summary>{item.q}<ChevronDown size={20} aria-hidden="true" /></summary><p>{item.a}</p></details>)}</div></section>
       <section className={`${styles.container} ${styles.finalSection}`} aria-labelledby="final-title"><div className={styles.finalCta}><div><p className={styles.eyebrow}>THERE’S A STORY BEHIND YOUR WORK</p><h2 id="final-title">Give your next chapter<br />{' '}a thoughtful beginning.</h2><p>Start with what you know. Bring the rest together.</p></div><div className={styles.finalActions}><a className={styles.primaryButton} href={accountHref}>{accountLabel}</a><span>Your personal EB-1A workspace.</span></div></div></section>
     </main>
-    <footer className={`${styles.container} ${styles.footer}`}><div className={styles.footerTop}><Brand /><nav aria-label="Footer navigation"><a href="/privacy">Privacy</a><a href="/how-it-works">How it works</a><a href="/evidence-organizer">Evidence organizer</a><a href="/workspace?sample=1">Sample workspace</a><a href={accountHref}>{accountLabel}</a></nav></div><div className={styles.footerBottom}><span>© {new Date().getFullYear()} Harness Law</span><p>A preparation workspace. Not legal advice, an eligibility decision, or a filing service.</p></div></footer>
+    <footer className={`${styles.container} ${styles.footer}`}><div className={styles.footerTop}><Brand signedIn={signedIn} /><nav aria-label="Footer navigation"><a href="/privacy">Privacy</a><a href="/how-it-works">How it works</a><a href="/evidence-organizer">Evidence organizer</a><a href="/workspace?sample=1">Sample workspace</a><a href={accountHref}>{accountLabel}</a></nav></div><div className={styles.footerBottom}><span>© {new Date().getFullYear()} Harness Law</span><p>A preparation workspace. Not legal advice, an eligibility decision, or a filing service.</p></div></footer>
   </div>;
 }
