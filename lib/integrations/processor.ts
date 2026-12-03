@@ -155,7 +155,7 @@ export async function processJob(caseId: string, jobId: string, deps: ProcessorD
       for (const preview of packet.snapshot.form_previews) {
         const template = deps.context.formTemplates?.find(t => t.template_id === preview.template_id && t.version === preview.template_version && t.sha256 === preview.template_sha256 && t.active);
         if (!template) throw new ApiError(422, 'template_unavailable', 'The official template is no longer approved.');
-        const response = await (deps.fetch || fetch)(template.source_url, { redirect: 'error', signal: AbortSignal.timeout(20_000) });
+        const response = await (deps.fetch || fetch)(template.source_url, { redirect: 'manual', signal: AbortSignal.timeout(20_000) });
         if (!response.ok) throw new ApiError(503, 'template_unavailable', 'The official template could not be retrieved.', true);
         const { readBytes } = await import('./http.ts');
         const bytes = await readBytes(new Request('https://template.invalid', { method: 'POST', body: response.body, duplex: 'half' } as RequestInit), 20 * 1024 * 1024);

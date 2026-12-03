@@ -91,7 +91,7 @@ async function sendMail(env: PasswordAuthEnv, to: string, subject: string, text:
       headers: { Authorization: `Bearer ${env.HARNESS_MAIL_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from, to, subject, text }),
       signal: AbortSignal.timeout(10000),
-      redirect: 'error'
+      redirect: 'manual'
     });
     if (!response.ok) throw new Error('mail_delivery_failed');
     return;

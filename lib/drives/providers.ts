@@ -15,7 +15,8 @@ const googleFields = 'id,name,mimeType,size,modifiedTime,parents,driveId,shortcu
 const graphFields = 'id,name,size,folder,file,parentReference,remoteItem,deleted,lastModifiedDateTime';
 
 async function fetchJson(url: string, token: string, fetcher: Fetcher): Promise<Data> {
-  const res = await fetcher(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(12_000) });
+  const res = await fetcher(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'manual', signal: AbortSignal.timeout(12_000) });
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) throw new DriveError('The cloud provider returned an unexpected redirect.');
   if (res.status === 401) throw new DriveError('Reconnect this drive to continue.', 401, 'drive_reconnect_required');
   if (res.status === 403 || res.status === 404) throw new DriveError('This item is no longer accessible.', 403, 'drive_access_denied');
   if (!res.ok) throw new DriveError('The cloud provider could not complete the request.');
@@ -109,7 +110,7 @@ export async function listDriveFileItems(token: string, pageToken?: string, fetc
   return { items, nextPageToken: next };
 }
 export async function exchangeToken(config: ProviderConfig, fields: Record<string, string>, fetcher: Fetcher = fetch): Promise<DriveTokens> {
-  const response = await fetcher(config.tokenUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, ...fields }) });
+  const response = await fetcher(config.tokenUrl, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(12_000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, ...fields }) });
   if (!response.ok) throw new DriveError('Reconnect this drive to continue.', 401, 'drive_reconnect_required');
   const data = object(JSON.parse(new TextDecoder().decode(await readLimitedResponse(response, 64 * 1024))));
   if (typeof data.access_token !== 'string' || !data.access_token || data.access_token.length > 16000 || typeof data.expires_in !== 'number' || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new DriveError('The provider returned invalid authorization.');
@@ -133,8 +134,9 @@ export async function downloadItem(provider: DriveProvider, token: string, file:
     // Graph issues short-lived download URLs. Never forward OAuth credentials to them.
     const allowed = target.hostname.endsWith('.sharepoint.com') || target.hostname.endsWith('.1drv.com') || target.hostname.endsWith('.onedrive.com') || target.hostname.endsWith('.files.1drv.com') || target.hostname.endsWith('.storage.live.com');
     if (target.protocol !== 'https:' || target.username || target.password || !allowed) throw new DriveError('The provider returned an unsupported download location.');
-    response = await fetcher(target.href, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
+    response = await fetcher(target.href, { redirect: 'manual', signal: AbortSignal.timeout(30_000) });
   }
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) throw new DriveError('The selected file could not be downloaded.');
   if (response.status === 401) throw new DriveError('Reconnect this drive to continue.', 401, 'drive_reconnect_required');
   if (!response.ok) throw new DriveError('The selected file could not be downloaded.');
   const bytes = await readLimitedResponse(response, limit);

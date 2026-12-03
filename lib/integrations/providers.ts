@@ -161,7 +161,12 @@ export function createS3Store(config: S3Config, runtime: Pick<ProviderRuntime, '
     const signature = hex(await hmac(await hmac(serviceKey, 'aws4_request'), toSign));
     headers.set('Authorization', `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`);
     try {
-      return await fetcher(url, { method, headers, body: bytes ? buffer(bytes) : undefined, redirect: 'error', signal: AbortSignal.timeout(runtime.timeoutMs ?? 30_000) });
+      const response = await fetcher(url, { method, headers, body: bytes ? buffer(bytes) : undefined, redirect: 'manual', signal: AbortSignal.timeout(runtime.timeoutMs ?? 30_000) });
+      if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+        await response.body?.cancel();
+        throw new Error('redirect');
+      }
+      return response;
     } catch { throw new ProviderError('storage_unavailable', 'Private object storage is temporarily unavailable.', 503, true, method === 'PUT'); }
   }
   async function get(key: string, version?: string): Promise<StoredObject & { bytes: Uint8Array }> {
@@ -293,7 +298,7 @@ export function createServiceAdapters(config: ProviderConfig, runtime: ProviderR
       try {
         const response = await fetcher(url, {
           method: 'POST', headers: { 'Authorization': `Bearer ${endpoint.token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `${taskId}:${operation}` },
-          body, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+          body, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
         });
         if (!response.ok) {
           await response.body?.cancel();
