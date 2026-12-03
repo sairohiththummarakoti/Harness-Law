@@ -56,25 +56,28 @@ jobs:
     needs: test
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      HAS_AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN != '' }}
+      HAS_AWS_ACCESS_KEY: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Verify AWS credentials are configured
-        if: secrets.AWS_ROLE_ARN == '' && (secrets.AWS_ACCESS_KEY_ID == '' || secrets.AWS_SECRET_ACCESS_KEY == '')
+        if: env.HAS_AWS_ROLE_ARN != 'true' && env.HAS_AWS_ACCESS_KEY != 'true'
         run: |
           echo "::error::Missing AWS credentials. Set secrets.AWS_ROLE_ARN (recommended OIDC) or secrets.AWS_ACCESS_KEY_ID + secrets.AWS_SECRET_ACCESS_KEY."
           exit 1
 
       - name: Configure AWS credentials (OIDC)
-        if: secrets.AWS_ROLE_ARN != ''
+        if: env.HAS_AWS_ROLE_ARN == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Configure AWS credentials (Access Key)
-        if: secrets.AWS_ROLE_ARN == '' && secrets.AWS_ACCESS_KEY_ID != ''
+        if: env.HAS_AWS_ROLE_ARN != 'true' && env.HAS_AWS_ACCESS_KEY == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
