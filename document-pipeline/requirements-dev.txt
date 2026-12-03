@@ -1,0 +1,4 @@
+# For running tests/ locally (no ML models needed)
+docling-core[chunking-openai]==2.108.0
+pdfplumber
+pytest
