@@ -11,6 +11,10 @@ library from IBM Research for both conversion and chunking.
                                  + recovery check (see below)           ──▶ json/…/file.json ──(S3 event)──▶ Docling HybridChunker
                                                                                                              + 100-token overlap
                                                                                                          ──▶ chunks/…/file.jsonl
+                                                                                                                  │ (S3 event)
+                                                                         Lambda: rag-indexer ◀────────────────────┘
+                                                                         Titan Text Embeddings V2 (Bedrock)
+                                                                         ──▶ OpenSearch Serverless vector index (RAG)
  on any error ─────────────────────────────────────────────────────────▶ failed/…/file.json
 ```
 
@@ -27,7 +31,10 @@ Subfolders are mirrored at every stage: `pdf/client1/a.pdf` → `txt/client1/a.t
 | Lambda | `pdf-to-text` | Image, handler `pdf_to_text.handler`; 3008 MB, 15 min |
 | Lambda | `docling-chunker` | Same image, handler `chunker.handler`; 2048 MB, 5 min |
 | IAM role | `pdf-to-text-lambda-role` | Both Lambdas: read/write `aiharness/*`, CloudWatch logs |
-| S3 notifications | see `infra/s3-notification.json` | `pdf/*.pdf` → pdf-to-text, `json/*.json` → docling-chunker |
+| Lambda | `rag-indexer` | Zip (python3.12), handler `indexer.handler`; embeds chunks and indexes them |
+| OpenSearch Serverless | collection `harness-rag` (NextGen, vector search, endpoint `https://qu0oqn3pe6mqgizgh4qh.aoss.us-east-2.on.aws`), index `biomed-chunks` | RAG vector store; scales to zero when idle |
+| Bedrock models | `amazon.titan-embed-text-v2:0`; `qwen.qwen3-235b-a22b-2507-v1:0` | 1,024-dimension embeddings; answer generation |
+| S3 notifications | see `infra/s3-notification.json` | `pdf/*.pdf` → pdf-to-text, `json/*.json` → docling-chunker, `chunks/*.jsonl` → rag-indexer |
 
 Both Lambdas run the **same image**; only the handler differs. Docling's models
 and the tokenizer are baked into the image, so nothing is downloaded at run time
@@ -78,6 +85,32 @@ Tokens are counted with tiktoken `cl100k_base` through Docling's `OpenAITokenize
  "labels": ["table", "text"], "has_table": true, "overlap_tokens": 98, "token_count": 941}
 ```
 
+### 3. Chunks → RAG vector index (`src/indexer.py`, `src/rag_store.py`)
+
+- Each chunk's text is embedded with **Amazon Titan Text Embeddings V2** (1,024 dimensions,
+  normalized, up to 8K input tokens; our chunks are ≤ 1,000), several chunks in parallel.
+- The vector and the chunk's metadata (`text`, `headings`, `pages`, `has_table`, `source_pdf`, …)
+  are stored in an **OpenSearch Serverless NextGen vector collection** (cosine similarity).
+  NextGen collections scale to zero when idle and support custom document IDs.
+- Document ID = `chunk_id`, so re-processing a paper **overwrites** its chunks; chunks of that
+  paper that no longer exist are deleted (Serverless has no `delete_by_query`).
+- New chunks are searchable about 5 seconds after indexing.
+
+**Asking questions (`scripts/ask.py`, `src/rag_answer.py`).** The question is embedded and a k-NN
+search returns the closest chunks. Back-matter sections (References, Abbreviations,
+Acknowledgements, Funding, …) are skipped by default because they match keywords without being
+evidence (`--include-back-matter` to keep them). With `--answer`, the chunks are numbered and sent to
+an LLM on Bedrock (Converse API; default **Qwen3 235B**, `qwen.qwen3-235b-a22b-2507-v1:0`, an
+open-weight model served by Bedrock), which must answer only from them and cite each claim as `[n]`.
+Citations that do not match a source are dropped.
+
+```bash
+export OPENSEARCH_ENDPOINT=https://<collection-id>.aoss.us-east-2.on.aws
+python3 scripts/ask.py "What drugs are used to treat Chagas disease?"            # top chunks
+python3 scripts/ask.py "What drugs are used to treat Chagas disease?" --answer   # answer + citations
+python3 scripts/ask.py "..." --answer --model openai.gpt-oss-120b-1:0            # another Bedrock model
+```
+
 ## Configuration (Lambda environment variables)
 
 | Variable | Default | Used by |
@@ -88,6 +121,11 @@ Tokens are counted with tiktoken `cl100k_base` through Docling's `OpenAITokenize
 | `RECOVERY_RATIO` | `0.6` | pdf-to-text |
 | `MAX_TOKENS` / `OVERLAP_TOKENS` | `1000` / `100` | chunker |
 | `TOKEN_ENCODING` | `cl100k_base` | chunker |
+| `OPENSEARCH_ENDPOINT` | (required) | rag-indexer, ask.py: collection endpoint |
+| `OPENSEARCH_INDEX` | `biomed-chunks` | rag-indexer, ask.py |
+| `EMBED_MODEL_ID` / `EMBED_DIMENSIONS` | `amazon.titan-embed-text-v2:0` / `1024` | rag-indexer, ask.py |
+| `EMBED_WORKERS` | `8` | rag-indexer: parallel Bedrock calls |
+| `LLM_MODEL_ID` / `LLM_MAX_TOKENS` | `qwen.qwen3-235b-a22b-2507-v1:0` / `1200` | ask.py `--answer` |
 
 ## Repository layout
 
@@ -98,15 +136,22 @@ document-pipeline/
 │   ├── recovery.py         detects and recovers text Docling dropped
 │   ├── windows.py          converts long PDFs a few pages at a time and joins the parts
 │   ├── chunker.py          handler: Docling JSON → chunks (HybridChunker + overlap)
+│   ├── indexer.py          handler: chunks → embeddings → OpenSearch (RAG)
+│   ├── rag_store.py        Bedrock embeddings, OpenSearch client, index mapping, search
+│   ├── rag_answer.py       LLM answer with numbered citations (Bedrock Converse)
 │   └── settings.py         environment settings and S3 layout
 ├── docker/Dockerfile       the shared image
-├── buildspec.yml           CodeBuild: build and push the image
+├── buildspec.yml           CodeBuild: build and push the image (manual path)
 ├── tests/
 │   ├── test_pipeline.py    unit tests (offline, no ML models)
+│   ├── test_rag.py         RAG indexer/search tests with fake Bedrock and OpenSearch
 │   ├── selftest_build.py   runs during the image build; the build fails if content is lost
 │   └── data/               test PDF (fictional data)
-├── infra/                  S3 trigger config and IAM policies
+├── infra/                  S3 trigger config, IAM policies (Lambdas, CodeBuild, GitHub deploy role),
+│                           OpenSearch data access policy
 ├── scripts/
+│   ├── ask.py                      ask the RAG index: top chunks, or --answer with citations
+│   ├── build_indexer_zip.sh        builds the rag-indexer Lambda zip
 │   ├── fetch_biomed_papers.py      collects open-access (CC BY / CC0) drug research papers (Europe PMC search + PMC dataset on AWS)
 │   └── make_doclaynet_sample.py    pulls test PDFs from IBM's DocLayNet dataset
 └── DEPLOY.md               step-by-step deployment commands
@@ -126,11 +171,17 @@ aws s3 cp /tmp/biomed/ s3://aiharness/biomed-drug-research/pdf/europepmc/ --recu
 aws s3 cp /tmp/biomed/manifest.csv s3://aiharness/biomed-drug-research/manifest.csv
 ```
 
+## CI/CD
+
+GitHub Actions (`.github/workflows/document-pipeline-aws.yml`): every pull request runs the unit
+tests; every push to `main` tests, builds and pushes the image, and updates all three Lambdas,
+using OIDC (no stored AWS keys). Setup: `DEPLOY.md`, section 0.
+
 ## Testing
 
 ```bash
 pip install -r requirements-dev.txt
-pytest tests/
+pytest tests/        # 16 tests: pipeline + RAG
 ```
 
 The image build also runs `tests/selftest_build.py` with the real models and tokenizer.

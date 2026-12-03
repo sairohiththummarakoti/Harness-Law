@@ -6,6 +6,8 @@ S3 layout (bucket aiharness, under ROOT_PREFIX):
     json/    Docling document JSON, one .json per PDF (input for chunking)
     chunks/  chunks, one .jsonl per PDF (one chunk per line)
     failed/  a small JSON record for every document that failed
+
+The chunks are also indexed into an OpenSearch Serverless vector index (RAG).
 """
 import os
 
@@ -32,6 +34,18 @@ RECOVERY_RATIO = float(_env("RECOVERY_RATIO", "0.6"))
 MAX_TOKENS = int(_env("MAX_TOKENS", "1000"))
 OVERLAP_TOKENS = int(_env("OVERLAP_TOKENS", "100"))
 TOKEN_ENCODING = _env("TOKEN_ENCODING", "cl100k_base")
+
+# RAG: embeddings (Amazon Bedrock) and vector store (OpenSearch Serverless)
+AWS_REGION = _env("AWS_REGION", "us-east-2")
+OPENSEARCH_ENDPOINT = _env("OPENSEARCH_ENDPOINT", "")  # e.g. https://abc123.us-east-2.aoss.amazonaws.com
+OPENSEARCH_INDEX = _env("OPENSEARCH_INDEX", "biomed-chunks")
+EMBED_MODEL_ID = _env("EMBED_MODEL_ID", "amazon.titan-embed-text-v2:0")
+EMBED_DIMENSIONS = int(_env("EMBED_DIMENSIONS", "1024"))
+EMBED_WORKERS = int(_env("EMBED_WORKERS", "8"))  # parallel Bedrock calls per file
+
+# RAG answers: an LLM on Amazon Bedrock (Converse API) writes the answer from retrieved chunks
+LLM_MODEL_ID = _env("LLM_MODEL_ID", "qwen.qwen3-235b-a22b-2507-v1:0")
+LLM_MAX_TOKENS = int(_env("LLM_MAX_TOKENS", "1200"))
 
 
 def relative_key(key, prefix):

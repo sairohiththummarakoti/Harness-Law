@@ -4,11 +4,35 @@ All commands: AWS CLI v2, region `us-east-2`, profile with access to account 802
 
 ## 0. GitHub Actions CI/CD (`.github/workflows/document-pipeline-aws.yml`)
 
-- Pull requests touching `document-pipeline/**` automatically run `pytest tests/test_pipeline.py`.
-- Pushes to `main` touching `document-pipeline/**` run the unit tests, build `docker/Dockerfile` (which runs `tests/selftest_build.py`), push to Amazon ECR (`docling-lambda`), and update both `pdf-to-text` and `docling-chunker` Lambdas.
-- Configure repository secrets (OIDC recommended):
-  - `AWS_ROLE_ARN` (IAM role trusted by `token.actions.githubusercontent.com` for `repo:sairohiththummarakoti/Harness-Law:*` with ECR push + `lambda:UpdateFunctionCode` / `lambda:GetFunction` / `lambda:GetFunctionConfiguration` on `pdf-to-text` and `docling-chunker`), **or** fallback `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
-- Optional repository variables (defaults shown): `AWS_REGION` (`us-east-2`), `ECR_REPOSITORY` (`docling-lambda`), `PDF_TO_TEXT_LAMBDA` (`pdf-to-text`), `CHUNKER_LAMBDA` (`docling-chunker`).
+- **Pull requests** touching `document-pipeline/**`: run all unit tests (`pytest tests/`).
+- **Push to `main`** (or a manual run): unit tests, then build `docker/Dockerfile` (the build runs
+  `tests/selftest_build.py`), push to ECR (`docling-lambda`, tagged `latest` and the commit SHA),
+  update `pdf-to-text` and `docling-chunker`, and rebuild/update `rag-indexer` if it exists.
+- **AWS access is OIDC only**: GitHub gets short-lived credentials per run; no access keys are stored.
+
+One-time AWS setup (needs IAM permissions in account 802651590851):
+
+```bash
+# 1. Trust GitHub's OIDC provider
+aws iam create-open-id-connect-provider \
+  --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com
+
+# 2. Deploy role: only the main branch of sairohiththummarakoti/Harness-Law can assume it
+aws iam create-role --role-name github-actions-document-pipeline \
+  --assume-role-policy-document file://infra/iam/github-deploy-trust.json
+aws iam put-role-policy --role-name github-actions-document-pipeline \
+  --policy-name deploy-document-pipeline --policy-document file://infra/iam/github-deploy-policy.json
+```
+
+Then, in GitHub → Harness-Law → Settings → Secrets and variables → Actions, add the secret
+`AWS_ROLE_ARN` = `arn:aws:iam::802651590851:role/github-actions-document-pipeline`.
+
+Optional repository variables (defaults shown): `AWS_REGION` (`us-east-2`), `ECR_REPOSITORY`
+(`docling-lambda`), `PDF_TO_TEXT_LAMBDA` (`pdf-to-text`), `CHUNKER_LAMBDA` (`docling-chunker`),
+`INDEXER_LAMBDA` (`rag-indexer`).
+
+To roll back, point a Lambda at an earlier image tag (a commit SHA):
+`aws lambda update-function-code --function-name pdf-to-text --image-uri 802651590851.dkr.ecr.us-east-2.amazonaws.com/docling-lambda:<sha>`
 
 ## 1. Build the image (CodeBuild)
 
@@ -66,4 +90,57 @@ aws s3api put-bucket-notification-configuration --bucket aiharness \
 aws s3 cp tests/data/citation_table.pdf s3://aiharness/biomed-drug-research/pdf/selftest/citation_table.pdf
 # about a minute later:
 aws s3 ls s3://aiharness/biomed-drug-research/ --recursive | grep selftest
+```
+
+## 5. RAG: OpenSearch Serverless + rag-indexer
+
+**a. Collection (console, once).** OpenSearch Service → Serverless → Collections → Create collection →
+NextGen *Express create*, type **Vector search**, name `harness-rag`, region us-east-2.
+Express create sets up the encryption, network and data access policies. Note the collection
+**endpoint** and **ID**.
+
+**b. Data access policy.** Let the Lambda role (and your console role) use the index. Fill in
+`CONSOLE_ROLE_ARN` in `infra/opensearch-data-access-policy.json`, then:
+
+```bash
+aws opensearchserverless create-access-policy --name harness-rag-pipeline --type data \
+  --policy file://infra/opensearch-data-access-policy.json
+```
+
+**c. IAM for the Lambda role** (replace `COLLECTION_ID` in the file first):
+
+```bash
+aws iam put-role-policy --role-name pdf-to-text-lambda-role --policy-name rag-indexer \
+  --policy-document file://infra/iam/indexer-policy.json
+```
+
+**d. The Lambda:**
+
+```bash
+bash scripts/build_indexer_zip.sh          # -> ../rag-indexer.zip
+aws lambda create-function --function-name rag-indexer --runtime python3.12 \
+  --handler indexer.handler --zip-file fileb://../rag-indexer.zip --role $ROLE \
+  --memory-size 512 --timeout 300 \
+  --environment "Variables={ROOT_PREFIX=biomed-drug-research/,OPENSEARCH_ENDPOINT=https://<id>.us-east-2.aoss.amazonaws.com}"
+aws lambda add-permission --function-name rag-indexer --statement-id s3-aiharness-invoke \
+  --action lambda:InvokeFunction --principal s3.amazonaws.com \
+  --source-arn arn:aws:s3:::aiharness --source-account 802651590851
+```
+
+**e. Trigger:** apply `infra/s3-notification.json` (step 3; it now has three triggers).
+
+**f. Index existing chunk files** (the trigger only sees new uploads):
+
+```bash
+aws s3 cp s3://aiharness/biomed-drug-research/chunks/ s3://aiharness/biomed-drug-research/chunks/ \
+  --recursive --metadata-directive REPLACE
+```
+
+**g. Ask** (needs `pip install boto3 "botocore[crt]" opensearch-py requests`; `botocore[crt]` is needed for
+`aws login` credentials):
+
+```bash
+export OPENSEARCH_ENDPOINT=https://qu0oqn3pe6mqgizgh4qh.aoss.us-east-2.on.aws
+python3 scripts/ask.py "your question"            # top chunks
+python3 scripts/ask.py "your question" --answer   # LLM answer with citations
 ```
