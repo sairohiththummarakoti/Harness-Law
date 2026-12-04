@@ -1,0 +1,13 @@
+[
+  {
+    "Description": "rag-ask may only read the evidence index",
+    "Rules": [
+      {
+        "ResourceType": "index",
+        "Resource": ["index/harness-rag/evidence-chunks"],
+        "Permission": ["aoss:ReadDocument", "aoss:DescribeIndex"]
+      }
+    ],
+    "Principal": ["arn:aws:iam::802651590851:role/rag-ask-role"]
+  }
+]

@@ -24,7 +24,7 @@ log.setLevel(logging.INFO)
 s3 = boto3.client("s3")
 
 
-def build_converter():
+def build_pipeline_options():
     opts = PdfPipelineOptions(artifacts_path=settings.DOCLING_ARTIFACTS)
     opts.do_ocr = True              # scanned pages
     opts.do_table_structure = True  # tables as rows and columns
@@ -41,6 +41,11 @@ def build_converter():
             docling_settings.perf.page_batch_size = 1
         except Exception:  # older Docling versions
             log.info("page_batch_size not available")
+    return opts
+
+
+def build_converter():
+    opts = build_pipeline_options()
     return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})
 
 

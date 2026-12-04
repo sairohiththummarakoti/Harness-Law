@@ -43,9 +43,22 @@ EMBED_MODEL_ID = _env("EMBED_MODEL_ID", "amazon.titan-embed-text-v2:0")
 EMBED_DIMENSIONS = int(_env("EMBED_DIMENSIONS", "1024"))
 EMBED_WORKERS = int(_env("EMBED_WORKERS", "8"))  # parallel Bedrock calls per file
 
+# Portal evidence (harnesslaw-prod-evidence): SQS -> evidence-worker
+EVIDENCE_INDEX = _env("EVIDENCE_INDEX", "evidence-chunks")
+MAX_FILE_MB = float(_env("MAX_FILE_MB", "50"))
+
 # RAG answers: an LLM on Amazon Bedrock (Converse API) writes the answer from retrieved chunks
 LLM_MODEL_ID = _env("LLM_MODEL_ID", "qwen.qwen3-235b-a22b-2507-v1:0")
 LLM_MAX_TOKENS = int(_env("LLM_MAX_TOKENS", "1200"))
+
+# rag-ask (portal "Ask your evidence"): limits and the "not found" guard
+ASK_MAX_QUESTION_CHARS = int(_env("ASK_MAX_QUESTION_CHARS", "2000"))
+ASK_DEFAULT_K = int(_env("ASK_DEFAULT_K", "6"))
+ASK_MAX_K = int(_env("ASK_MAX_K", "12"))
+ASK_MAX_USERS = int(_env("ASK_MAX_USERS", "500"))
+# Chunks scoring below this are dropped before the LLM sees them (0 = off). Titan + cosinesimil
+# scores are (1 + cosine) / 2, so unrelated text usually lands around 0.5-0.6; tune on real questions.
+ASK_MIN_SCORE = float(_env("ASK_MIN_SCORE", "0"))
 
 
 def relative_key(key, prefix):

@@ -141,8 +141,8 @@ def test_answer_numbers_sources_and_keeps_valid_citations(monkeypatch):
     monkeypatch.setattr(rag_answer, "call_llm", fake_llm)
 
     out = rag_answer.answer("What treats Chagas disease?")
-    assert "[1] Paper: PMC1 Chagas drugs | Section: Introduction | Pages: 2" in seen["prompt"]
-    assert "[2] Paper:" in seen["prompt"] and "Question: What treats Chagas disease?" in seen["prompt"]
+    assert "[1] Document: PMC1 Chagas drugs | Section: Introduction | Pages: 2" in seen["prompt"]
+    assert "[2] Document:" in seen["prompt"] and "Question: What treats Chagas disease?" in seen["prompt"]
     assert out["cited"] == [1, 2]          # [7] is not a real source and is dropped
     assert out["usage"]["inputTokens"] == 50
 

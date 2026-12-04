@@ -1,13 +1,14 @@
-# One image, two Lambda functions:
-#   pdf-to-text      CMD pdf_to_text.handler  (default)
-#   docling-chunker  CMD chunker.handler      (set with --image-config)
+# One image, several Lambda functions (handler set with --image-config):
+#   pdf-to-text      pdf_to_text.handler  (default; aiharness test pipeline)
+#   docling-chunker  chunker.handler      (aiharness test pipeline)
+#   evidence-worker  worker.handler       (portal uploads: SQS -> Docling -> chunks -> RAG)
 FROM public.ecr.aws/lambda/python:3.12
 
 # CPU-only PyTorch (Lambda has no GPU). Versions pinned to the tested setup.
 RUN pip install --no-cache-dir torch==2.15.0 torchvision --index-url https://download.pytorch.org/whl/cpu \
  && pip install --no-cache-dir \
       docling==2.154.0 docling-core==2.108.0 docling-ibm-models==4.0.5 \
-      tiktoken pdfplumber boto3
+      tiktoken pdfplumber boto3 "opensearch-py>=2.4,<4" requests
 
 # Bake Docling's models and the tokenizer into the image: Lambda can only
 # write to /tmp, and nothing should be downloaded at run time.

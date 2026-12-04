@@ -57,6 +57,7 @@ All settings are injected server bindings. Never put credentials in source, brow
 | Settings | Purpose |
 |---|---|
 | `HARNESS_S3_BUCKET`, `HARNESS_S3_REGION`, `HARNESS_S3_ACCESS_KEY_ID`, `HARNESS_S3_SECRET_ACCESS_KEY`, optional `HARNESS_S3_SESSION_TOKEN` | Versioned private S3 with SigV4 signing. Use scoped workload credentials and rotate them through deployment secrets. If no S3 settings exist, the existing R2 binding is used for local development. |
+| Optional `HARNESS_RAG_FUNCTION` (default `rag-ask`), `HARNESS_RAG_REGION`, `HARNESS_RAG_ACCESS_KEY_ID`, `HARNESS_RAG_SECRET_ACCESS_KEY`, `HARNESS_RAG_SESSION_TOKEN` | "Ask your evidence" (`/api/evidence/ask`) invokes the `rag-ask` Lambda with SigV4. Without `HARNESS_RAG_*` keys it reuses the `HARNESS_S3_*` keys, which then need `lambda:InvokeFunction` on `rag-ask`. See `document-pipeline/DEPLOY.md` section 7. |
 | `HARNESS_SCANNER_URL`, `HARNESS_SCANNER_TOKEN` | Private HTTPS malware scanning adapter. |
 | `HARNESS_EXTRACTOR_URL`, `HARNESS_EXTRACTOR_TOKEN` | Private HTTPS parser/OCR adapter, including canonical PDF renditions. |
 | `HARNESS_RENDERER_URL`, `HARNESS_RENDERER_TOKEN` | Private HTTPS packet renderer and reference-reconciliation service. |
