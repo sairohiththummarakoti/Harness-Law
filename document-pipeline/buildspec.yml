@@ -1,0 +1,23 @@
+# AWS CodeBuild: builds docker/Dockerfile and pushes it to ECR.
+# Works whether CodeBuild's source root is the repo root or document-pipeline/.
+version: 0.2
+
+env:
+  variables:
+    AWS_REGION: "us-east-2"
+    REPO_URI: "802651590851.dkr.ecr.us-east-2.amazonaws.com/docling-lambda"
+
+phases:
+  pre_build:
+    commands:
+      - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin ${REPO_URI%%/*}
+      - TAG=${CODEBUILD_RESOLVED_SOURCE_VERSION:-manual}
+      - TAG=$(echo $TAG | cut -c1-12)
+  build:
+    commands:
+      - SRC_DIR=$([ -d document-pipeline ] && echo document-pipeline || echo .)
+      - docker build --provenance=false -f "$SRC_DIR/docker/Dockerfile" -t $REPO_URI:latest -t $REPO_URI:$TAG "$SRC_DIR"
+  post_build:
+    commands:
+      - docker push $REPO_URI:latest
+      - docker push $REPO_URI:$TAG
