@@ -19,7 +19,8 @@ log = logging.getLogger()
 log.setLevel(logging.INFO)
 
 METADATA_FIELDS = ("chunk_id", "doc_id", "chunk_index", "total_chunks", "text", "headings",
-                   "pages", "labels", "has_table", "token_count", "source_pdf", "source_json")
+                   "pages", "labels", "has_table", "token_count", "source_pdf", "source_json",
+                   "user_id", "case", "file_id", "folder_id", "file_name", "source_key")
 
 
 def read_chunks(raw_jsonl):

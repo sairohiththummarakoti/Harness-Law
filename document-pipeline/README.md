@@ -1,5 +1,9 @@
 # Document pipeline: PDF → text → chunks
 
+> **Portal evidence (production):** uploads to `harnesslaw-prod-evidence` are processed by the
+> **evidence-worker** (SQS → Docling → chunks → per-user RAG). See "Portal evidence pipeline" below.
+> The `aiharness/biomed-drug-research/` flow is the original test pipeline.
+
 Turns uploaded PDFs (typed or scanned) into structured text and LLM-ready chunks,
 fully automatically, using the open-source [Docling](https://github.com/docling-project/docling)
 library from IBM Research for both conversion and chunking.
@@ -111,6 +115,38 @@ python3 scripts/ask.py "What drugs are used to treat Chagas disease?" --answer  
 python3 scripts/ask.py "..." --answer --model openai.gpt-oss-120b-1:0            # another Bedrock model
 ```
 
+## Portal evidence pipeline (`src/worker.py`, `src/evidence_paths.py`)
+
+```
+portal upload  users/<user_id>/<folder>/files/<folder_id>/upload-<hash>-<name>.<ext>
+               (user_id = sha256(portal user), folder_id is shared by a folder, <hash> = this file)
+      │  S3 ObjectCreated (prefix users/)
+      ▼
+SQS harnesslaw-prod-evidence-jobs  (dead-letter queue after 5 failed tries)
+      ▼
+Lambda evidence-worker  (same image, handler worker.handler, batch size 1, max 5 at once)
+  1. skip anything that is not a portal upload (derived/ files, healthchecks, other prefixes)
+  2. Docling converts the file: PDF (5-page windows + recovery check), DOCX/ODT/RTF, PPTX/ODP,
+     XLSX/ODS/CSV, images (OCR), EML/MSG, HTML/MD/TXT
+  3. writes, next to the upload:  derived/upload-<hash>/ document.txt · docling.json · chunks.jsonl
+  4. Titan embeddings → OpenSearch index `evidence-chunks`, each chunk tagged with
+     user_id, case (folder), file_id (<hash>), folder_id, file_name, source_key
+  5. tags the upload: pipeline-status = processing → indexed | unsupported | failed, chunks = N
+     (failed also writes derived/upload-<hash>/error.json and is retried by SQS)
+
+portal chat "Ask your evidence"  (app/api/evidence/ask → lib/evidence-ask.ts)
+      │  server picks the scope from the session, SigV4 lambda:InvokeFunction
+      ▼
+Lambda rag-ask  (zip, handler ask_api.handler)
+  validates the request → k-NN search filtered by user_id (+ folder) → Qwen3 answer with [n] citations
+  → {answer, citations: file name, folder, pages, snippet, file_id}; the portal links file_id to upload-<hash>
+```
+
+**Per-user isolation.** `rag_store.search(..., user_ids=[...], case=...)` filters every k-NN search
+by user (and optionally case) *before* ranking. The portal server decides `user_ids` from the
+authenticated session: an applicant gets only their own ID, an attorney their clients' IDs (once the portal stores
+attorney-client links), an admin/owner their own or `None` (all, chosen in the UI and logged). An empty list returns nothing.
+
 ## Configuration (Lambda environment variables)
 
 | Variable | Default | Used by |
@@ -125,6 +161,7 @@ python3 scripts/ask.py "..." --answer --model openai.gpt-oss-120b-1:0           
 | `OPENSEARCH_INDEX` | `biomed-chunks` | rag-indexer, ask.py |
 | `EMBED_MODEL_ID` / `EMBED_DIMENSIONS` | `amazon.titan-embed-text-v2:0` / `1024` | rag-indexer, ask.py |
 | `EMBED_WORKERS` | `8` | rag-indexer: parallel Bedrock calls |
+| `EVIDENCE_INDEX` / `MAX_FILE_MB` | `evidence-chunks` / `50` | evidence-worker |
 | `LLM_MODEL_ID` / `LLM_MAX_TOKENS` | `qwen.qwen3-235b-a22b-2507-v1:0` / `1200` | ask.py `--answer` |
 
 ## Repository layout
@@ -136,6 +173,9 @@ document-pipeline/
 │   ├── recovery.py         detects and recovers text Docling dropped
 │   ├── windows.py          converts long PDFs a few pages at a time and joins the parts
 │   ├── chunker.py          handler: Docling JSON → chunks (HybridChunker + overlap)
+│   ├── worker.py           handler: portal uploads via SQS → Docling → chunks → per-user RAG
+│   ├── evidence_paths.py   portal key layout, supported formats, derived/ paths
+│   ├── ask_api.py          rag-ask Lambda: the portal's "Ask your evidence" backend
 │   ├── indexer.py          handler: chunks → embeddings → OpenSearch (RAG)
 │   ├── rag_store.py        Bedrock embeddings, OpenSearch client, index mapping, search
 │   ├── rag_answer.py       LLM answer with numbered citations (Bedrock Converse)
@@ -145,6 +185,8 @@ document-pipeline/
 ├── tests/
 │   ├── test_pipeline.py    unit tests (offline, no ML models)
 │   ├── test_rag.py         RAG indexer/search tests with fake Bedrock and OpenSearch
+│   ├── test_worker.py      evidence-worker tests (routing, outputs, tags, failures, user filter)
+│   ├── test_ask_api.py     rag-ask tests (scope per role, validation, not-found guard)
 │   ├── selftest_build.py   runs during the image build; the build fails if content is lost
 │   └── data/               test PDF (fictional data)
 ├── infra/                  S3 trigger config, IAM policies (Lambdas, CodeBuild, GitHub deploy role),
@@ -181,7 +223,7 @@ using OIDC (no stored AWS keys). Setup: `DEPLOY.md`, section 0.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest tests/        # 16 tests: pipeline + RAG
+pytest tests/        # 42 tests: pipeline, RAG, evidence-worker, rag-ask
 ```
 
 The image build also runs `tests/selftest_build.py` with the real models and tokenizer.

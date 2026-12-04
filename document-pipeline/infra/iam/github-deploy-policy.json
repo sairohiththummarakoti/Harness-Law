@@ -23,7 +23,9 @@
       "Resource": [
         "arn:aws:lambda:us-east-2:802651590851:function:pdf-to-text",
         "arn:aws:lambda:us-east-2:802651590851:function:docling-chunker",
-        "arn:aws:lambda:us-east-2:802651590851:function:rag-indexer"
+        "arn:aws:lambda:us-east-2:802651590851:function:rag-indexer",
+        "arn:aws:lambda:us-east-2:802651590851:function:evidence-worker",
+        "arn:aws:lambda:us-east-2:802651590851:function:rag-ask"
       ]
     }
   ]

@@ -33,6 +33,8 @@ env:
   PDF_TO_TEXT_LAMBDA: ${{ vars.PDF_TO_TEXT_LAMBDA || 'pdf-to-text' }}
   CHUNKER_LAMBDA: ${{ vars.CHUNKER_LAMBDA || 'docling-chunker' }}
   INDEXER_LAMBDA: ${{ vars.INDEXER_LAMBDA || 'rag-indexer' }}
+  WORKER_LAMBDA: ${{ vars.WORKER_LAMBDA || 'evidence-worker' }}
+  ASK_LAMBDA: ${{ vars.ASK_LAMBDA || 'rag-ask' }}
 
 jobs:
   test:
@@ -99,11 +101,12 @@ jobs:
           docker push "$IMAGE_URI:latest"
           docker push "$IMAGE_URI:${{ github.sha }}"
 
-      - name: Update image Lambdas (pdf-to-text, docling-chunker)
+      - name: Update image Lambdas (pdf-to-text, docling-chunker, evidence-worker)
         env:
           IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
         run: |
-          for fn in "$PDF_TO_TEXT_LAMBDA" "$CHUNKER_LAMBDA"; do
+          for fn in "$PDF_TO_TEXT_LAMBDA" "$CHUNKER_LAMBDA" "$WORKER_LAMBDA"; do
+            if ! aws lambda get-function --function-name "$fn" > /dev/null 2>&1; then echo "$fn does not exist; skipping"; continue; fi
             echo "Updating $fn -> $IMAGE_URI"
             aws lambda update-function-code --function-name "$fn" --image-uri "$IMAGE_URI" > /dev/null
             aws lambda wait function-updated-v2 --function-name "$fn"
@@ -124,3 +127,15 @@ jobs:
             --zip-file fileb://rag-indexer.zip > /dev/null
           aws lambda wait function-updated-v2 --function-name "$INDEXER_LAMBDA"
           echo "Updated $INDEXER_LAMBDA"
+
+      - name: Update rag-ask (zip Lambda), if it exists
+        run: |
+          if ! aws lambda get-function --function-name "$ASK_LAMBDA" > /dev/null 2>&1; then
+            echo "$ASK_LAMBDA does not exist yet; skipping (create it with DEPLOY.md section 7)."
+            exit 0
+          fi
+          bash document-pipeline/scripts/build_ask_zip.sh
+          aws lambda update-function-code --function-name "$ASK_LAMBDA" \
+            --zip-file fileb://rag-ask.zip > /dev/null
+          aws lambda wait function-updated-v2 --function-name "$ASK_LAMBDA"
+          echo "Updated $ASK_LAMBDA"

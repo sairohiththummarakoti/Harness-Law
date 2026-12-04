@@ -45,3 +45,10 @@ yarn-error.log*
 
 # OS metadata
 .DS_Store
+
+# Document pipeline build outputs
+/rag-ask.zip
+/rag-indexer.zip
+/document-pipeline/build/
+__pycache__/
+.pytest_cache/

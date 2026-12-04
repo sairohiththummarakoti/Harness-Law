@@ -39,6 +39,12 @@ INDEX_BODY = {
             "token_count": {"type": "integer"},
             "source_pdf": {"type": "keyword"},
             "source_json": {"type": "keyword"},
+            "user_id": {"type": "keyword"},
+            "case": {"type": "keyword"},
+            "file_id": {"type": "keyword"},
+            "folder_id": {"type": "keyword"},
+            "file_name": {"type": "keyword"},
+            "source_key": {"type": "keyword"},
         }
     },
 }
@@ -115,20 +121,34 @@ BACK_MATTER = ["References", "Bibliography", "Abbreviations", "Acknowledgements"
                "Declaration of Competing Interest", "Data Availability", "Supplementary Materials"]
 
 
-def search_filter(doc_id=None, include_back_matter=False):
-    """k-NN pre-filter: optionally one document; skip back-matter sections by default."""
+def search_filter(doc_id=None, include_back_matter=False, user_ids=None, case=None):
+    """k-NN pre-filter: optional user(s), case and document; skip back-matter sections by default.
+
+    user_ids must come from the authenticated session on the server (never from the browser):
+    an applicant passes only their own ID, an attorney their clients' IDs, an admin None (all).
+    """
     clauses = {}
+    filters = []
+    if user_ids is not None:
+        filters.append({"terms": {"user_id": list(user_ids)}})
+    if case:
+        filters.append({"term": {"case": case}})
     if doc_id:
-        clauses["filter"] = [{"term": {"doc_id": doc_id}}]
+        filters.append({"term": {"doc_id": doc_id}})
+    if filters:
+        clauses["filter"] = filters
     if not include_back_matter:
         clauses["must_not"] = [{"match_phrase": {"headings": name}} for name in BACK_MATTER]
     return {"bool": clauses} if clauses else None
 
 
-def search(question, k=5, doc_id=None, include_back_matter=False, os_client=None, index=None):
-    """Top-k chunks for a question, optionally limited to one document."""
+def search(question, k=5, doc_id=None, include_back_matter=False, os_client=None, index=None,
+           user_ids=None, case=None):
+    """Top-k chunks for a question, optionally limited to user(s), a case or one document."""
+    if user_ids is not None and not list(user_ids):
+        return []                      # a user with no allowed clients sees nothing
     knn = {"vector": embed(question), "k": k}
-    flt = search_filter(doc_id, include_back_matter)
+    flt = search_filter(doc_id, include_back_matter, user_ids, case)
     if flt:
         knn["filter"] = flt
     resp = (os_client or client()).search(index=index or settings.OPENSEARCH_INDEX, body={

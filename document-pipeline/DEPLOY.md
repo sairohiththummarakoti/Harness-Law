@@ -144,3 +144,77 @@ export OPENSEARCH_ENDPOINT=https://qu0oqn3pe6mqgizgh4qh.aoss.us-east-2.on.aws
 python3 scripts/ask.py "your question"            # top chunks
 python3 scripts/ask.py "your question" --answer   # LLM answer with citations
 ```
+
+## 6. Portal evidence: evidence-worker (harnesslaw-prod-evidence)
+
+```bash
+ROLE=arn:aws:iam::802651590851:role/pdf-to-text-lambda-role
+IMAGE=802651590851.dkr.ecr.us-east-2.amazonaws.com/docling-lambda:latest
+Q=https://sqs.us-east-2.amazonaws.com/802651590851/harnesslaw-prod-evidence-jobs
+
+# a. permissions: bucket users/*, KMS key, queue (Bedrock + OpenSearch come from the rag-indexer policy)
+aws iam put-role-policy --role-name pdf-to-text-lambda-role --policy-name evidence-worker \
+  --policy-document file://infra/iam/evidence-worker-policy.json
+
+# b. the Lambda (same image, worker handler)
+aws lambda create-function --function-name evidence-worker --package-type Image \
+  --code ImageUri=$IMAGE --image-config Command=worker.handler --role $ROLE \
+  --memory-size 3008 --timeout 900 --ephemeral-storage Size=2048 \
+  --environment "Variables={OPENSEARCH_ENDPOINT=https://qu0oqn3pe6mqgizgh4qh.aoss.us-east-2.on.aws,EVIDENCE_INDEX=evidence-chunks}"
+
+# c. queue visibility timeout must be >= the Lambda timeout (900 s); use 1 hour
+aws sqs set-queue-attributes --queue-url $Q --attributes VisibilityTimeout=3600
+
+# d. connect the queue: one message at a time, at most 5 workers, partial batch failures
+aws lambda create-event-source-mapping --function-name evidence-worker \
+  --event-source-arn arn:aws:sqs:us-east-2:802651590851:harnesslaw-prod-evidence-jobs \
+  --batch-size 1 --scaling-config MaximumConcurrency=5 --function-response-types ReportBatchItemFailures
+```
+
+Check a file's status: `aws s3api get-object-tagging --bucket harnesslaw-prod-evidence --key "<upload key>"`.
+
+Derived files go to `.../files/<folder_id>/derived/upload-<hash>/` (one folder per upload: the portal's
+`<folder_id>` is shared by every file in an evidence folder). Each upload's chunks are keyed by its own
+`<hash>`, which is also the portal document ID (`upload-<hash>`).
+
+## 7. Portal chat: rag-ask ("Ask your evidence")
+
+The portal server (Cloudflare) calls `rag-ask` with SigV4-signed `lambda:InvokeFunction`. The portal decides
+the scope from the signed-in session (applicant = self, admin/owner = self or everyone); `rag-ask` enforces it
+as a k-NN pre-filter on `user_id` (sha256 of the portal user ID, the same hash as the S3 `users/<id>/` folder).
+
+```bash
+cd document-pipeline
+
+# a. role: Titan + Qwen on Bedrock, the RAG collection, logs
+aws iam create-role --role-name rag-ask-role --assume-role-policy-document file://infra/iam/lambda-trust.json
+aws iam put-role-policy --role-name rag-ask-role --policy-name rag-ask --policy-document file://infra/iam/rag-ask-policy.json
+
+# b. OpenSearch: read-only on the evidence index
+aws opensearchserverless create-access-policy --type data --name rag-ask-read \
+  --policy file://infra/opensearch-rag-ask-read-policy.json
+
+# c. the Lambda (zip, no Docling)
+bash scripts/build_ask_zip.sh
+aws lambda create-function --function-name rag-ask --runtime python3.12 --handler ask_api.handler \
+  --zip-file fileb://../rag-ask.zip --role arn:aws:iam::802651590851:role/rag-ask-role \
+  --memory-size 512 --timeout 60 \
+  --environment "Variables={OPENSEARCH_ENDPOINT=https://qu0oqn3pe6mqgizgh4qh.aoss.us-east-2.on.aws,EVIDENCE_INDEX=evidence-chunks}"
+
+# d. let the portal's IAM user invoke it (the user whose keys are in HARNESS_S3_* or HARNESS_RAG_*)
+aws iam put-user-policy --user-name <portal-iam-user> --policy-name invoke-rag-ask \
+  --policy-document file://infra/iam/portal-invoke-rag-ask-policy.json
+
+# e. test like the portal does
+aws lambda invoke --function-name rag-ask --cli-binary-format raw-in-base64-out \
+  --payload '{"question":"What is this document about?","scope":{"all":true},"actor":{"role":"owner"}}' out.json && cat out.json
+```
+
+Portal settings (Cloudflare secrets): nothing new is required when the `HARNESS_S3_*` IAM user is allowed to invoke
+`rag-ask`. Optional: `HARNESS_RAG_FUNCTION` (default `rag-ask`), `HARNESS_RAG_REGION`, and separate keys
+`HARNESS_RAG_ACCESS_KEY_ID` / `HARNESS_RAG_SECRET_ACCESS_KEY` / `HARNESS_RAG_SESSION_TOKEN`.
+Optional Lambda setting `ASK_MIN_SCORE` (e.g. `0.6`) drops weak matches so off-topic questions get "not found".
+
+Logs (`/aws/lambda/rag-ask`) hold the first 12 characters of the hashed user ID, role, scope size, folder,
+and counts; never the question or document text. Filter one user: `aws logs filter-log-events
+--log-group-name /aws/lambda/rag-ask --filter-pattern '"actor=<first 12 chars>"'`.
