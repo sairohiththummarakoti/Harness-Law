@@ -85,6 +85,13 @@
       "when": 1795923795101,
       "tag": "0011_account_storage_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796380000000,
+      "tag": "0012_attorneys_and_assignments",
+      "breakpoints": true
     }
   ]
 }

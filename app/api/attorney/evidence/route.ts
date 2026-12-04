@@ -1,0 +1,43 @@
+import { env } from 'cloudflare:workers';
+import { getAppUser } from '@/app/auth';
+import { getAttorneyAccess } from '@/lib/attorney/access';
+import { AttorneyCaseError, readAssignedCaseEvidence } from '@/lib/attorney/cases';
+import { createConfiguredEvidenceBlobStore } from '@/lib/evidence-blob-store';
+import { createEvidenceObjectCatalog } from '@/lib/evidence-d1';
+import { attachmentDisposition } from '@/lib/evidence-storage';
+import { authJson } from '@/lib/auth/runtime';
+import { matchesExpectedAccount } from '@/lib/account-context';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(request: Request) {
+  const user = await getAppUser();
+  if (!user) return authJson({ error: 'Sign in to view evidence.' }, 401);
+  if (!matchesExpectedAccount(request, user.userId)) return authJson({ error: 'Session changed. Reload this page.' }, 401);
+  if (!env.DB) return authJson({ error: 'Storage is unavailable.' }, 503);
+  const access = await getAttorneyAccess(env.DB, user);
+  if (!access) return authJson({ error: 'Active attorney access is required.' }, 403);
+
+  const url = new URL(request.url);
+  const caseId = url.searchParams.get('caseId')?.trim() ?? '';
+  const objectId = url.searchParams.get('objectId')?.trim() ?? '';
+  if (!caseId || !objectId) return authJson({ error: 'caseId and objectId are required.' }, 400);
+
+  try {
+    const store = createConfiguredEvidenceBlobStore(env as unknown as Record<string, unknown>, createEvidenceObjectCatalog(env.DB));
+    const { doc, body, size } = await readAssignedCaseEvidence(env.DB, store, access.attorneyId, caseId, objectId);
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(size),
+        'Content-Disposition': attachmentDisposition(doc.name),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  } catch (err) {
+    if (err instanceof AttorneyCaseError) return authJson({ error: err.message, code: err.code }, err.status);
+    return authJson({ error: 'Could not read evidence file.' }, 503);
+  }
+}

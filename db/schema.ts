@@ -204,3 +204,47 @@ export const cloudDriveAuthorizations = sqliteTable('cloud_drive_authorizations'
   returnTo: text('return_to').notNull(),
   expiresAt: integer('expires_at').notNull(),
 }, table => [index('cloud_drive_authorization_expiry').on(table.expiresAt)]);
+
+export const attorneys = sqliteTable('attorneys', {
+  id: text('id').primaryKey(),
+  userId: text('user_id'),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  status: text('status').notNull(),
+  invitedBy: text('invited_by').notNull(),
+  createdAt: integer('created_at').notNull(),
+  activatedAt: integer('activated_at'),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [uniqueIndex('attorneys_email_unique').on(table.email), uniqueIndex('attorneys_user_id_unique').on(table.userId)]);
+
+export const attorneyInvites = sqliteTable('attorney_invites', {
+  tokenHash: text('token_hash').primaryKey(),
+  attorneyId: text('attorney_id').notNull(),
+  email: text('email').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+  consumedAt: integer('consumed_at'),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('attorney_invites_attorney').on(table.attorneyId)]);
+
+export const caseAssignments = sqliteTable('case_assignments', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  ownerId: text('owner_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  assignedBy: text('assigned_by').notNull(),
+  status: text('status').notNull(),
+  adminNote: text('admin_note'),
+  assignedAt: integer('assigned_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [index('case_assignments_attorney_status').on(table.attorneyId, table.status), index('case_assignments_case_status').on(table.caseId, table.status)]);
+
+export const attorneyReviews = sqliteTable('attorney_reviews', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  targetType: text('target_type').notNull(),
+  targetId: text('target_id').notNull(),
+  status: text('status').notNull(),
+  note: text('note').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('attorney_reviews_case').on(table.caseId, table.createdAt)]);

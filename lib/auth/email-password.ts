@@ -58,7 +58,7 @@ function getFirebaseConfig(env: PasswordAuthEnv): FirebaseAuthConfig | null {
   };
 }
 
-async function passwordDigest(password: string, salt = crypto.getRandomValues(new Uint8Array(16))) {
+export async function passwordDigest(password: string, salt = crypto.getRandomValues(new Uint8Array(16))) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 310000 }, key, 256);
   return `pbkdf2-sha256$310000$${btoa(String.fromCharCode(...salt))}$${btoa(String.fromCharCode(...new Uint8Array(bits)))}`;
@@ -75,7 +75,7 @@ async function verifyPassword(password: string, saved: string) {
   return diff === 0;
 }
 
-async function sendMail(env: PasswordAuthEnv, to: string, subject: string, text: string) {
+export async function sendMail(env: PasswordAuthEnv, to: string, subject: string, text: string) {
   const local = env.HARNESS_MAIL_MODE === 'local';
   const from = env.HARNESS_MAIL_FROM || (local ? 'Harness Law <no-reply@example.test>' : '');
   if (env.EMAIL) {
@@ -144,7 +144,7 @@ async function authenticateFirebase(config: FirebaseAuthConfig, email: string, p
   return { ...signedIn, user };
 }
 
-const testLinkEnabled = (env: PasswordAuthEnv) => env.HARNESS_MAIL_MODE === 'local' && process.env.NODE_ENV === 'development';
+export const testLinkEnabled = (env: PasswordAuthEnv) => env.HARNESS_MAIL_MODE === 'local' && process.env.NODE_ENV === 'development';
 
 export async function readPasswordUser(db: DB, cookieHeader: string, secure = true) {
   const name = sessionCookie(secure);
@@ -544,7 +544,12 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
           const headers = new Headers();
           headers.append('Set-Cookie', authCookie(sessionCookie(secure), token, sessionTtl, secure));
           headers.append('Set-Cookie', authCookie(cookieNames(secure).provider, 'password', rememberMe ? 30 * 86400 : 400 * 24 * 60 * 60, secure));
-          return authJson({ ok: true, redirectTo: '/onboarding' }, 200, headers);
+          let redirectTo = '/onboarding';
+          try {
+            const attorney = await env.DB.prepare('SELECT status FROM attorneys WHERE user_id=?').bind(userId).first<{ status: string }>();
+            if (attorney?.status === 'active') redirectTo = '/attorney';
+          } catch { /* Older test schemas without attorneys table fall back to /onboarding. */ }
+          return authJson({ ok: true, redirectTo }, 200, headers);
         } catch (err) {
           if (err instanceof FirebaseAuthError) return jsonError(err.code, err.message, err.status);
           return jsonError('login_failed', 'Email or password is incorrect.', 401);
@@ -561,7 +566,12 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     const headers = new Headers();
     headers.append('Set-Cookie', authCookie(sessionCookie(secure), token, sessionTtl, secure));
     headers.append('Set-Cookie', authCookie(cookieNames(secure).provider, 'password', rememberMe ? 30 * 86400 : 400 * 24 * 60 * 60, secure));
-    return authJson({ ok: true, redirectTo: '/onboarding' }, 200, headers);
+    let redirectTo = '/onboarding';
+    try {
+      const attorney = await env.DB.prepare('SELECT status FROM attorneys WHERE user_id=?').bind(account.user_id).first<{ status: string }>();
+      if (attorney?.status === 'active') redirectTo = '/attorney';
+    } catch { /* Older test schemas without attorneys table fall back to /onboarding. */ }
+    return authJson({ ok: true, redirectTo }, 200, headers);
   }
 
   if (action === 'resend' || action === 'forgot') {
