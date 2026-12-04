@@ -37,7 +37,7 @@ export async function inviteAttorney(
   requestUrl: string,
   actor: AdminAccess,
   input: { name?: unknown; email?: unknown },
-): Promise<{ attorney: AttorneyRecord; testOnlyLink?: string }> {
+): Promise<{ attorney: AttorneyRecord; emailDelivered: boolean; inviteUrl?: string; testOnlyLink?: string }> {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
   if (name.length < 1 || name.length > 200 || email.length > 254 || !EMAIL_RE.test(email)) {
@@ -85,6 +85,7 @@ export async function inviteAttorney(
   }
 
   const acceptUrl = new URL(`/attorney/accept?token=${encodeURIComponent(rawToken)}`, requestUrl).toString();
+  let emailDelivered = true;
   try {
     await sendMail(
       env,
@@ -93,7 +94,7 @@ export async function inviteAttorney(
       `Hello ${name},\n\nAn administrator invited you to join Harness Law as an attorney.\n\nComplete your registration and verify your email within 48 hours:\n${acceptUrl}\n`,
     );
   } catch {
-    throw new AttorneyInviteError('Attorney record saved, but the invitation email could not be delivered. Check email delivery settings and resend.', 503, 'email_delivery_unavailable');
+    emailDelivered = false;
   }
 
   return {
@@ -108,6 +109,8 @@ export async function inviteAttorney(
       activatedAt: null,
       updatedAt: now,
     },
+    emailDelivered,
+    ...(!emailDelivered ? { inviteUrl: acceptUrl } : {}),
     ...(testLinkEnabled(env) ? { testOnlyLink: acceptUrl } : {}),
   };
 }

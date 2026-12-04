@@ -78,13 +78,7 @@ async function verifyPassword(password: string, saved: string) {
 export async function sendMail(env: PasswordAuthEnv, to: string, subject: string, text: string) {
   const local = env.HARNESS_MAIL_MODE === 'local';
   const from = env.HARNESS_MAIL_FROM || (local ? 'Harness Law <no-reply@example.test>' : '');
-  if (env.EMAIL) {
-    if (!from) throw new Error('mail_unconfigured');
-    await env.EMAIL.send({ from, to, subject, text });
-    return;
-  }
-  if (local) throw new Error('local_email_binding_unavailable');
-  if (env.HARNESS_MAIL_API_URL && env.HARNESS_MAIL_API_KEY) {
+  if (!local && env.HARNESS_MAIL_API_URL && env.HARNESS_MAIL_API_KEY) {
     if (!from) throw new Error('mail_unconfigured');
     const response = await fetch(env.HARNESS_MAIL_API_URL, {
       method: 'POST',
@@ -96,6 +90,12 @@ export async function sendMail(env: PasswordAuthEnv, to: string, subject: string
     if (!response.ok) throw new Error('mail_delivery_failed');
     return;
   }
+  if (env.EMAIL) {
+    if (!from) throw new Error('mail_unconfigured');
+    await env.EMAIL.send({ from, to, subject, text });
+    return;
+  }
+  if (local) throw new Error('local_email_binding_unavailable');
   throw new Error('mail_unconfigured');
 }
 
@@ -581,7 +581,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     }
     if ((!account || isFirebaseAccount(account)) && fbConfig) {
       if (action === 'forgot') {
-        try { await firebaseSendPasswordReset(fbConfig, email); } catch {}
+        try { await firebaseSendPasswordReset(fbConfig, email); } catch { }
         return authJson({ ok: true, message: GENERIC }, 202);
       }
       const password = typeof data.password === 'string' ? data.password : '';
@@ -653,8 +653,8 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
           return jsonError('auth_unavailable', 'Password reset is temporarily unavailable. Please try again.', 503);
         }
       }
-  
-        return jsonError('invalid_token', 'Reset link is invalid or expired.', 400);
+
+      return jsonError('invalid_token', 'Reset link is invalid or expired.', 400);
     }
     await env.DB.batch([
       env.DB.prepare('UPDATE password_accounts SET password_hash=? WHERE user_id=?').bind(await passwordDigest(password), row.user_id),
@@ -664,7 +664,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     try {
       const account = await env.DB.prepare('SELECT email FROM password_accounts WHERE user_id=?').bind(row.user_id).first<{ email: string }>();
       if (account) await sendMail(env, account.email, 'Your Harness Law password changed', 'Your password was changed. If this was not you, contact support.');
-    } catch {}
+    } catch { }
     return authJson({ ok: true, message: 'Password updated. Log in with your new password.', redirectTo: '/signin?passwordReset=1' });
   }
 
@@ -725,7 +725,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     ]);
     try {
       await sendMail(env, account.email, 'Your Harness Law password changed', 'Your password was changed. If this was not you, use Forgot password to secure your account.');
-    } catch {}
+    } catch { }
     return authJson({ ok: true, redirectTo: '/signin?passwordChanged=1' });
   }
 
@@ -817,7 +817,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
       }
       statements.push(env.DB.prepare('DELETE FROM password_accounts WHERE user_id=?').bind(actorId));
       await env.DB.batch(statements);
-      try { await env.DB.prepare('DELETE FROM connected_drives WHERE user_id=?').bind(actorId).run(); } catch {}
+      try { await env.DB.prepare('DELETE FROM connected_drives WHERE user_id=?').bind(actorId).run(); } catch { }
       const headers = new Headers();
       headers.append('Set-Cookie', `${sessionCookie(secure)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`);
       headers.append('Set-Cookie', `${cookieNames(secure).provider}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`);

@@ -159,14 +159,19 @@ export default function AdminDashboard({ viewer }: { viewer: Viewer }) {
     if (mutating) return;
     setMutating(true); setMutationError(""); setMessage(""); setInviteLink("");
     try {
-      const result = await readResponse<{ attorneys: AdminAttorneySummary[]; testOnlyLink?: string }>(await fetch("/api/admin/attorneys", {
+      const result = await readResponse<{ attorneys: AdminAttorneySummary[]; emailDelivered?: boolean; inviteUrl?: string; testOnlyLink?: string }>(await fetch("/api/admin/attorneys", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Harness-Account": viewer.userId },
         body: JSON.stringify({ name: attorneyName, email: attorneyEmail }),
       }));
       setAttorneys(result.attorneys);
-      setMessage(`Registration and verification link sent to ${attorneyEmail.trim().toLowerCase()}.`);
-      if (result.testOnlyLink) setInviteLink(result.testOnlyLink);
+      if (result.emailDelivered === false && result.inviteUrl) {
+        setMessage(`Attorney saved for ${attorneyEmail.trim().toLowerCase()}, but email delivery is not configured for external addresses. Share this one-time registration link directly:`);
+        setInviteLink(result.inviteUrl);
+      } else {
+        setMessage(`Registration and verification link sent to ${attorneyEmail.trim().toLowerCase()}.`);
+        if (result.testOnlyLink) setInviteLink(result.testOnlyLink);
+      }
       setAttorneyName(""); setAttorneyEmail("");
     } catch (cause) {
       setMutationError(cause instanceof Error ? cause.message : "Could not invite attorney.");
@@ -176,14 +181,19 @@ export default function AdminDashboard({ viewer }: { viewer: Viewer }) {
     if (mutating) return;
     setMutating(true); setMutationError(""); setMessage(""); setInviteLink("");
     try {
-      const result = await readResponse<{ attorneys: AdminAttorneySummary[]; testOnlyLink?: string }>(await fetch("/api/admin/attorneys", {
+      const result = await readResponse<{ attorneys: AdminAttorneySummary[]; emailDelivered?: boolean; inviteUrl?: string; testOnlyLink?: string }>(await fetch("/api/admin/attorneys", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", "X-Harness-Account": viewer.userId },
         body: JSON.stringify({ attorneyId, action }),
       }));
       setAttorneys(result.attorneys);
-      if (result.testOnlyLink) setInviteLink(result.testOnlyLink);
-      setMessage(action === "resend" ? "Invitation link resent." : action === "suspend" ? "Attorney suspended." : "Attorney reactivated.");
+      if (result.emailDelivered === false && result.inviteUrl) {
+        setInviteLink(result.inviteUrl);
+        setMessage("Invitation regenerated, but email delivery failed. Share the one-time registration link below directly.");
+      } else {
+        if (result.testOnlyLink) setInviteLink(result.testOnlyLink);
+        setMessage(action === "resend" ? "Invitation link resent." : action === "suspend" ? "Attorney suspended." : "Attorney reactivated.");
+      }
     } catch (cause) {
       setMutationError(cause instanceof Error ? cause.message : "Could not update attorney.");
     } finally { setMutating(false); }
