@@ -23,6 +23,7 @@ export async function POST(request: Request) {
     return authJson({ ok: true, redirectTo: result.redirectTo, name: result.name, email: result.email }, 200, result.headers);
   } catch (err) {
     if (err instanceof AttorneyInviteError) return authJson({ error: err.message, code: err.code }, err.status);
+    console.error('[attorney-accept-error]', err instanceof Error ? `${err.name}: ${err.message}` : String(err));
     return authJson({ error: 'Could not complete attorney registration.' }, 500);
   }
 }

@@ -161,6 +161,12 @@ export async function acceptAttorneyInvite(
     throw new AttorneyInviteError('An account with this email already exists. Sign in instead.', 409, 'email_exists');
   }
 
+  const userId = `password:${crypto.randomUUID()}`;
+  const hash = await passwordDigest(password);
+  const nowIso = new Date(now * 1000).toISOString();
+  const sessionToken = randomToken();
+  const sessionDigest = await tokenHash(sessionToken);
+
   const tokenDigest = await tokenHash(rawToken.trim());
   const consumed = await db.prepare('UPDATE attorney_invites SET consumed_at = ? WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > ?')
     .bind(now, tokenDigest, now)
@@ -169,23 +175,22 @@ export async function acceptAttorneyInvite(
     throw new AttorneyInviteError('This invitation link is no longer valid.', 400, 'invalid_invite');
   }
 
-  const userId = `password:${crypto.randomUUID()}`;
-  const hash = await passwordDigest(password);
-  const nowIso = new Date(now * 1000).toISOString();
-  const sessionToken = randomToken();
-  const sessionDigest = await tokenHash(sessionToken);
-
-  await db.batch([
-    db.prepare('INSERT INTO password_accounts (user_id, name, email, password_hash, verified_at, terms_accepted_at, terms_version, privacy_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(userId, inspected.name, inspected.email, hash, now, now, 'attorney-portal-v1', 'attorney-portal-v1', now),
-    db.prepare('UPDATE attorneys SET user_id = ?, status = ?, activated_at = ?, updated_at = ? WHERE id = ?')
-      .bind(userId, 'active', now, now, inspected.attorneyId),
-    db.prepare('INSERT INTO account_intake_entries (owner_id, first_seen_at, first_shown_at, flow_version, core_completed_at, evidence_completed_at) VALUES (?, ?, ?, 2, ?, ?)')
-      .bind(userId, nowIso, nowIso, nowIso, nowIso),
-    db.prepare('INSERT INTO password_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
-      .bind(sessionDigest, userId, now + SESSION_TTL_SECONDS),
-  ]);
-  await acceptAccountConsent(db, userId, 'attorney-invite', nowIso);
+  try {
+    await db.batch([
+      db.prepare('INSERT INTO password_accounts (user_id, name, email, password_hash, verified_at, terms_accepted_at, terms_version, privacy_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(userId, inspected.name, inspected.email, hash, now, now, 'attorney-portal-v1', 'attorney-portal-v1', now),
+      db.prepare('UPDATE attorneys SET user_id = ?, status = ?, activated_at = ?, updated_at = ? WHERE id = ?')
+        .bind(userId, 'active', now, now, inspected.attorneyId),
+      db.prepare('INSERT INTO account_intake_entries (owner_id, first_seen_at, first_shown_at, flow_version, core_completed_at, evidence_completed_at) VALUES (?, ?, ?, 2, ?, ?)')
+        .bind(userId, nowIso, nowIso, nowIso, nowIso),
+      db.prepare('INSERT INTO password_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+        .bind(sessionDigest, userId, now + SESSION_TTL_SECONDS),
+    ]);
+    await acceptAccountConsent(db, userId, 'attorney-invite', nowIso);
+  } catch (err) {
+    await db.prepare('UPDATE attorney_invites SET consumed_at = NULL WHERE token_hash = ? AND consumed_at = ?').bind(tokenDigest, now).run().catch(() => undefined);
+    throw err;
+  }
 
   const sessionName = secure ? '__Host-harness_password_session' : 'harness_password_session_dev';
   const headers = new Headers();

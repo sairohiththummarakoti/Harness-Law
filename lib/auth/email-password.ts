@@ -58,17 +58,17 @@ function getFirebaseConfig(env: PasswordAuthEnv): FirebaseAuthConfig | null {
   };
 }
 
-export async function passwordDigest(password: string, salt = crypto.getRandomValues(new Uint8Array(16))) {
+export async function passwordDigest(password: string, salt = crypto.getRandomValues(new Uint8Array(16)), iterations = 100000) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 310000 }, key, 256);
-  return `pbkdf2-sha256$310000$${btoa(String.fromCharCode(...salt))}$${btoa(String.fromCharCode(...new Uint8Array(bits)))}`;
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+  return `pbkdf2-sha256$${iterations}$${btoa(String.fromCharCode(...salt))}$${btoa(String.fromCharCode(...new Uint8Array(bits)))}`;
 }
 
 async function verifyPassword(password: string, saved: string) {
   const [algorithm, rounds, encodedSalt, encodedHash] = saved.split('$');
-  if (algorithm !== 'pbkdf2-sha256' || rounds !== '310000' || !encodedSalt || !encodedHash) return false;
+  if (algorithm !== 'pbkdf2-sha256' || (rounds !== '100000' && rounds !== '310000') || !encodedSalt || !encodedHash) return false;
   const salt = Uint8Array.from(atob(encodedSalt), c => c.charCodeAt(0));
-  const actual = await passwordDigest(password, salt);
+  const actual = await passwordDigest(password, salt, Number(rounds));
   const a = new TextEncoder().encode(actual), b = new TextEncoder().encode(saved);
   let diff = a.length ^ b.length;
   for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i % a.length] || 0) ^ (b[i % b.length] || 0);
