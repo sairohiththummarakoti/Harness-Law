@@ -2,7 +2,15 @@ import { env } from 'cloudflare:workers';
 import { getAppUser } from '@/app/auth';
 import { getAttorneyAccess } from '@/lib/attorney/access';
 import { AttorneyCaseError } from '@/lib/attorney/cases';
-import { createAttorneyTask, getAttorneyPortalData, sendAttorneyClientMessage, toggleAttorneyTask } from '@/lib/attorney/portal';
+import {
+  addEvidenceAnnotation,
+  createAttorneyTask,
+  deleteEvidenceAnnotation,
+  getAttorneyPortalData,
+  saveEvidenceReview,
+  sendAttorneyClientMessage,
+  toggleAttorneyTask,
+} from '@/lib/attorney/portal';
 import { authJson, isSameOrigin } from '@/lib/auth/runtime';
 import { matchesExpectedAccount } from '@/lib/account-context';
 
@@ -49,6 +57,19 @@ export async function POST(request: Request) {
       const text = typeof body.body === 'string' ? body.body : '';
       await sendAttorneyClientMessage(guard.db, guard.access, caseId, text);
       return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId), 201);
+    }
+    if (body.action === 'save_evidence_review') {
+      await saveEvidenceReview(guard.db, guard.access.attorneyId, body);
+      return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId));
+    }
+    if (body.action === 'add_annotation') {
+      await addEvidenceAnnotation(guard.db, guard.access.attorneyId, body);
+      return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId), 201);
+    }
+    if (body.action === 'delete_annotation') {
+      const annotationId = typeof body.annotationId === 'string' ? body.annotationId : '';
+      await deleteEvidenceAnnotation(guard.db, guard.access.attorneyId, annotationId);
+      return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId));
     }
     return authJson({ error: 'Unsupported action.' }, 400);
   } catch (err) {

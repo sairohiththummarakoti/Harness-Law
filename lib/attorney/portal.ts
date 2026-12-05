@@ -56,6 +56,42 @@ export interface LegalGuidanceSnapshot {
   summary: string;
 }
 
+export type EvidenceReviewStatus =
+  | 'not_reviewed'
+  | 'under_review'
+  | 'accepted'
+  | 'needs_clarification'
+  | 'rejected'
+  | 'superseded';
+
+export interface EvidenceReviewRecord {
+  id: string;
+  caseId: string;
+  objectId: string;
+  attorneyId: string;
+  reviewStatus: EvidenceReviewStatus;
+  roleTier: 'primary' | 'supporting';
+  associatedCriteria: string[];
+  aiSuggestionStatus: 'pending' | 'accepted' | 'rejected';
+  extractedVerified: boolean;
+  weaknesses: string;
+  missingProof: string;
+  updatedAt: number;
+}
+
+export interface EvidenceAnnotationRecord {
+  id: string;
+  caseId: string;
+  objectId: string;
+  attorneyId: string;
+  page: number;
+  color: 'blue' | 'red' | 'green' | 'amber' | 'violet';
+  kind: 'highlight' | 'comment' | 'note';
+  quote: string;
+  comment: string;
+  createdAt: number;
+}
+
 export async function getAttorneyPortalData(db: AttorneyPortalDb, attorneyId: string) {
   const { results: caseRows } = await db.prepare(`
     SELECT a.id AS assignment_id, a.case_id, a.owner_id, a.admin_note, a.assigned_at,
@@ -243,7 +279,173 @@ export async function getAttorneyPortalData(db: AttorneyPortalDb, attorneyId: st
       createdAt: m.created_at,
     })),
     guidance,
+    evidenceReviews: await listEvidenceReviewsForAttorney(db, attorneyId),
+    evidenceAnnotations: await listEvidenceAnnotationsForAttorney(db, attorneyId),
   };
+}
+
+async function listEvidenceReviewsForAttorney(db: AttorneyPortalDb, attorneyId: string): Promise<EvidenceReviewRecord[]> {
+  try {
+    const { results } = await db.prepare(`
+      SELECT er.id, er.case_id, er.object_id, er.attorney_id, er.review_status, er.role_tier,
+             er.associated_criteria_json, er.ai_suggestion_status, er.extracted_verified,
+             er.weaknesses, er.missing_proof, er.updated_at
+      FROM evidence_reviews er
+      JOIN case_assignments a ON a.case_id = er.case_id AND a.attorney_id = ? AND a.status = 'active'
+      ORDER BY er.updated_at DESC
+    `).bind(attorneyId).all<{
+      id: string; case_id: string; object_id: string; attorney_id: string;
+      review_status: EvidenceReviewStatus; role_tier: 'primary' | 'supporting';
+      associated_criteria_json: string; ai_suggestion_status: 'pending' | 'accepted' | 'rejected';
+      extracted_verified: number; weaknesses: string; missing_proof: string; updated_at: number;
+    }>();
+    return (results ?? []).map(r => {
+      let criteria: string[] = [];
+      try { criteria = JSON.parse(r.associated_criteria_json) as string[]; } catch { criteria = []; }
+      return {
+        id: r.id,
+        caseId: r.case_id,
+        objectId: r.object_id,
+        attorneyId: r.attorney_id,
+        reviewStatus: r.review_status,
+        roleTier: r.role_tier,
+        associatedCriteria: Array.isArray(criteria) ? criteria : [],
+        aiSuggestionStatus: r.ai_suggestion_status,
+        extractedVerified: r.extracted_verified === 1,
+        weaknesses: r.weaknesses,
+        missingProof: r.missing_proof,
+        updatedAt: r.updated_at,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function listEvidenceAnnotationsForAttorney(db: AttorneyPortalDb, attorneyId: string): Promise<EvidenceAnnotationRecord[]> {
+  try {
+    const { results } = await db.prepare(`
+      SELECT ea.id, ea.case_id, ea.object_id, ea.attorney_id, ea.page, ea.color, ea.kind, ea.quote, ea.comment, ea.created_at
+      FROM evidence_annotations ea
+      JOIN case_assignments a ON a.case_id = ea.case_id AND a.attorney_id = ? AND a.status = 'active'
+      ORDER BY ea.page ASC, ea.created_at ASC
+      LIMIT 500
+    `).bind(attorneyId).all<{
+      id: string; case_id: string; object_id: string; attorney_id: string;
+      page: number; color: EvidenceAnnotationRecord['color']; kind: EvidenceAnnotationRecord['kind'];
+      quote: string; comment: string; created_at: number;
+    }>();
+    return (results ?? []).map(a => ({
+      id: a.id,
+      caseId: a.case_id,
+      objectId: a.object_id,
+      attorneyId: a.attorney_id,
+      page: a.page,
+      color: a.color,
+      kind: a.kind,
+      quote: a.quote,
+      comment: a.comment,
+      createdAt: a.created_at,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveEvidenceReview(
+  db: AttorneyPortalDb,
+  attorneyId: string,
+  input: {
+    caseId?: unknown;
+    objectId?: unknown;
+    reviewStatus?: unknown;
+    roleTier?: unknown;
+    associatedCriteria?: unknown;
+    aiSuggestionStatus?: unknown;
+    extractedVerified?: unknown;
+    weaknesses?: unknown;
+    missingProof?: unknown;
+  },
+) {
+  const caseId = typeof input.caseId === 'string' ? input.caseId.trim() : '';
+  const objectId = typeof input.objectId === 'string' ? input.objectId.trim() : '';
+  if (!caseId || !objectId) throw new AttorneyCaseError('caseId and objectId are required.', 400, 'invalid_evidence');
+  const assigned = await db.prepare('SELECT id FROM case_assignments WHERE attorney_id = ? AND case_id = ? AND status = ?')
+    .bind(attorneyId, caseId, 'active').first<{ id: string }>();
+  if (!assigned) throw new AttorneyCaseError('This case is not assigned to you.', 403, 'assignment_required');
+
+  const allowedStatuses: EvidenceReviewStatus[] = ['not_reviewed', 'under_review', 'accepted', 'needs_clarification', 'rejected', 'superseded'];
+  const reviewStatus = allowedStatuses.includes(input.reviewStatus as EvidenceReviewStatus)
+    ? (input.reviewStatus as EvidenceReviewStatus) : 'under_review';
+  const roleTier = input.roleTier === 'supporting' ? 'supporting' : 'primary';
+  const associatedCriteria = Array.isArray(input.associatedCriteria)
+    ? input.associatedCriteria.filter((v): v is string => typeof v === 'string' && /^C\d{2}$/.test(v))
+    : [];
+  const aiSuggestionStatus = input.aiSuggestionStatus === 'accepted' || input.aiSuggestionStatus === 'rejected'
+    ? input.aiSuggestionStatus : 'pending';
+  const extractedVerified = input.extractedVerified === true ? 1 : 0;
+  const weaknesses = typeof input.weaknesses === 'string' ? input.weaknesses.trim().slice(0, 4000) : '';
+  const missingProof = typeof input.missingProof === 'string' ? input.missingProof.trim().slice(0, 4000) : '';
+  const now = Math.floor(Date.now() / 1000);
+
+  await db.prepare(`
+    INSERT INTO evidence_reviews (id, case_id, object_id, attorney_id, review_status, role_tier, associated_criteria_json, ai_suggestion_status, extracted_verified, weaknesses, missing_proof, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(case_id, object_id) DO UPDATE SET
+      attorney_id = excluded.attorney_id,
+      review_status = excluded.review_status,
+      role_tier = excluded.role_tier,
+      associated_criteria_json = excluded.associated_criteria_json,
+      ai_suggestion_status = excluded.ai_suggestion_status,
+      extracted_verified = excluded.extracted_verified,
+      weaknesses = excluded.weaknesses,
+      missing_proof = excluded.missing_proof,
+      updated_at = excluded.updated_at
+  `).bind(
+    `er-${crypto.randomUUID()}`, caseId, objectId, attorneyId, reviewStatus, roleTier,
+    JSON.stringify(associatedCriteria), aiSuggestionStatus, extractedVerified, weaknesses, missingProof, now,
+  ).run();
+}
+
+export async function addEvidenceAnnotation(
+  db: AttorneyPortalDb,
+  attorneyId: string,
+  input: {
+    caseId?: unknown;
+    objectId?: unknown;
+    page?: unknown;
+    color?: unknown;
+    kind?: unknown;
+    quote?: unknown;
+    comment?: unknown;
+  },
+) {
+  const caseId = typeof input.caseId === 'string' ? input.caseId.trim() : '';
+  const objectId = typeof input.objectId === 'string' ? input.objectId.trim() : '';
+  if (!caseId || !objectId) throw new AttorneyCaseError('caseId and objectId are required.', 400, 'invalid_annotation');
+  const assigned = await db.prepare('SELECT id FROM case_assignments WHERE attorney_id = ? AND case_id = ? AND status = ?')
+    .bind(attorneyId, caseId, 'active').first<{ id: string }>();
+  if (!assigned) throw new AttorneyCaseError('This case is not assigned to you.', 403, 'assignment_required');
+
+  const page = typeof input.page === 'number' && Number.isInteger(input.page) && input.page > 0 ? input.page : 1;
+  const color = ['blue', 'red', 'green', 'amber', 'violet'].includes(String(input.color))
+    ? (input.color as EvidenceAnnotationRecord['color']) : 'violet';
+  const kind = ['highlight', 'comment', 'note'].includes(String(input.kind))
+    ? (input.kind as EvidenceAnnotationRecord['kind']) : 'comment';
+  const quote = typeof input.quote === 'string' ? input.quote.trim().slice(0, 2000) : '';
+  const comment = typeof input.comment === 'string' ? input.comment.trim().slice(0, 2000) : '';
+  if (!quote && !comment) throw new AttorneyCaseError('Enter highlighted text or a comment.', 422, 'invalid_annotation');
+
+  const now = Math.floor(Date.now() / 1000);
+  await db.prepare(`
+    INSERT INTO evidence_annotations (id, case_id, object_id, attorney_id, page, color, kind, quote, comment, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(`ann-${crypto.randomUUID()}`, caseId, objectId, attorneyId, page, color, kind, quote, comment, now).run();
+}
+
+export async function deleteEvidenceAnnotation(db: AttorneyPortalDb, attorneyId: string, annotationId: string) {
+  if (!annotationId.trim()) throw new AttorneyCaseError('annotationId is required.', 400, 'invalid_annotation');
+  await db.prepare('DELETE FROM evidence_annotations WHERE id = ? AND attorney_id = ?').bind(annotationId.trim(), attorneyId).run();
 }
 
 export async function createAttorneyTask(

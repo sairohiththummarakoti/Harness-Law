@@ -271,3 +271,31 @@ export const clientMessages = sqliteTable('client_messages', {
   body: text('body').notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('client_messages_case_created').on(table.caseId, table.createdAt)]);
+
+export const evidenceReviews = sqliteTable('evidence_reviews', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  objectId: text('object_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  reviewStatus: text('review_status').notNull(),
+  roleTier: text('role_tier').notNull(),
+  associatedCriteriaJson: text('associated_criteria_json').notNull(),
+  aiSuggestionStatus: text('ai_suggestion_status').notNull(),
+  extractedVerified: integer('extracted_verified').notNull(),
+  weaknesses: text('weaknesses').notNull(),
+  missingProof: text('missing_proof').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [uniqueIndex('evidence_reviews_case_object').on(table.caseId, table.objectId)]);
+
+export const evidenceAnnotations = sqliteTable('evidence_annotations', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  objectId: text('object_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  page: integer('page').notNull(),
+  color: text('color').notNull(),
+  kind: text('kind').notNull(),
+  quote: text('quote').notNull(),
+  comment: text('comment').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('evidence_annotations_case_object').on(table.caseId, table.objectId, table.createdAt)]);

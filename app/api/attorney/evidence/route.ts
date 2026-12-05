@@ -21,17 +21,25 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const caseId = url.searchParams.get('caseId')?.trim() ?? '';
   const objectId = url.searchParams.get('objectId')?.trim() ?? '';
+  const inline = url.searchParams.get('inline') === '1';
   if (!caseId || !objectId) return authJson({ error: 'caseId and objectId are required.' }, 400);
 
   try {
     const store = createConfiguredEvidenceBlobStore(env as unknown as Record<string, unknown>, createEvidenceObjectCatalog(env.DB));
     const { doc, body, size } = await readAssignedCaseEvidence(env.DB, store, access.attorneyId, caseId, objectId);
+    const ext = doc.name.split('.').pop()?.toLowerCase() ?? '';
+    const inlineMime = ext === 'pdf' ? 'application/pdf'
+      : ext === 'png' ? 'image/png'
+      : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg'
+      : ext === 'txt' || ext === 'md' || ext === 'csv' ? 'text/plain; charset=utf-8'
+      : ext === 'json' ? 'application/json; charset=utf-8'
+      : 'application/octet-stream';
     return new Response(body, {
       status: 200,
       headers: {
-        'Content-Type': 'application/octet-stream',
+        'Content-Type': inline ? inlineMime : 'application/octet-stream',
         'Content-Length': String(size),
-        'Content-Disposition': attachmentDisposition(doc.name),
+        'Content-Disposition': inline ? 'inline' : attachmentDisposition(doc.name),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       },

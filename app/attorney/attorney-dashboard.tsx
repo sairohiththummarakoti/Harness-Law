@@ -3,14 +3,22 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Activity, AlertTriangle, BarChart3, BookOpen, Bot, BriefcaseBusiness, CalendarDays,
-  CheckCircle2, CheckSquare, ClipboardList, Download, FileText, FolderOpen, LayoutDashboard,
-  Loader2, LogOut, Menu, MessageSquare, Scale, Send, UserRound, X,
+  CheckCircle2, CheckSquare, ChevronRight, ClipboardList, Clock, Download, FileText, FolderOpen,
+  LayoutDashboard, Loader2, LogOut, Menu, MessageSquare, Moon, Scale, Send, Sun, UserRound, X,
 } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { CRITERIA, GUIDANCE_URL } from "@/lib/model";
 import type { AttorneyAccess } from "@/lib/attorney/access";
-import type { AttorneyTaskRecord, ClientMessageRecord, LegalGuidanceSnapshot, PortalCaseItem } from "@/lib/attorney/portal";
+import type {
+  AttorneyTaskRecord,
+  ClientMessageRecord,
+  EvidenceAnnotationRecord,
+  EvidenceReviewRecord,
+  LegalGuidanceSnapshot,
+  PortalCaseItem,
+} from "@/lib/attorney/portal";
 import type { AttorneyReviewRecord } from "@/lib/attorney/cases";
+import EvidenceReviewSystem from "./evidence-review";
 import styles from "./attorney.module.css";
 
 type NavId =
@@ -26,12 +34,25 @@ type NavId =
   | "reports"
   | "profile";
 
+type CaseSubView =
+  | "overview"
+  | "profile"
+  | "evidence-review"
+  | "criteria"
+  | "final-merits"
+  | "petition-draft"
+  | "recommendations"
+  | "chat"
+  | "activity";
+
 type PortalPayload = {
   cases: PortalCaseItem[];
   tasks: AttorneyTaskRecord[];
   reviews: AttorneyReviewRecord[];
   messages: ClientMessageRecord[];
   guidance: LegalGuidanceSnapshot[];
+  evidenceReviews: EvidenceReviewRecord[];
+  evidenceAnnotations: EvidenceAnnotationRecord[];
 };
 
 const NAV_ITEMS: { id: NavId; label: string; icon: typeof LayoutDashboard }[] = [
@@ -48,8 +69,24 @@ const NAV_ITEMS: { id: NavId; label: string; icon: typeof LayoutDashboard }[] = 
   { id: "profile", label: "My Profile", icon: UserRound },
 ];
 
+const CASE_NAV: { id: CaseSubView; label: string }[] = [
+  { id: "overview", label: "Case Overview" },
+  { id: "profile", label: "Applicant Profile" },
+  { id: "evidence-review", label: "Evidence Review" },
+  { id: "criteria", label: "EB-1A Criteria" },
+  { id: "final-merits", label: "Final Merits Review" },
+  { id: "petition-draft", label: "Petition Draft" },
+  { id: "recommendations", label: "Recommendations" },
+  { id: "chat", label: "Chat & Comments" },
+  { id: "activity", label: "Activity History" },
+];
+
 export default function AttorneyDashboard({ attorney, userId }: { attorney: AttorneyAccess; userId: string }) {
   const [nav, setNav] = useState<NavId>("dashboard");
+  const [caseSubView, setCaseSubView] = useState<CaseSubView>("overview");
+  const [reviewObjectId, setReviewObjectId] = useState<string | undefined>(undefined);
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [regionalTime, setRegionalTime] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [data, setData] = useState<PortalPayload | null>(null);
   const [selectedCaseId, setSelectedCaseId] = useState("");
@@ -66,6 +103,40 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const [claimNotes, setClaimNotes] = useState<Record<string, string>>({});
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiOutput, setAiOutput] = useState("");
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("harness_attorney_theme");
+      if (saved === "light" || saved === "dark") setTheme(saved);
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    const formatClock = () => {
+      try {
+        setRegionalTime(new Intl.DateTimeFormat(undefined, {
+          weekday: "short",
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          timeZoneName: "short",
+        }).format(new Date()));
+      } catch {
+        setRegionalTime(new Date().toLocaleTimeString());
+      }
+    };
+    formatClock();
+    const timer = window.setInterval(formatClock, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try { window.localStorage.setItem("harness_attorney_theme", next); } catch { /* ignore */ }
+  }
 
   useEffect(() => {
     let active = true;
@@ -152,12 +223,12 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       `2. Recommended Attorney Next Steps:`,
       missingEvidence
         ? `   - Request additional independent corroborating exhibits (at least 3 strong criteria with primary + secondary evidence).`
-        : `   - Verify each claim's citation against the uploaded exhibits in Evidence Library.`,
+        : `   - Verify each claim's citation against the uploaded exhibits in Evidence Review.`,
       selectedCase.unresolvedFactsCount > 0
         ? `   - Resolve ${selectedCase.unresolvedFactsCount} open factual discrepancy item(s) before locking claims.`
         : `   - No open factual conflicts recorded.`,
       "",
-      `Note: Grounded workspace summary. External LLM generation is not connected in this release.`,
+      `Note: Grounded advisory summary only. AI classification never automatically becomes attorney-approved evidence.`,
     ];
     setAiOutput(lines.join("\n"));
   }
@@ -167,6 +238,8 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const reviews = data?.reviews ?? [];
   const messages = data?.messages ?? [];
   const guidance = data?.guidance ?? [];
+  const evidenceReviews = data?.evidenceReviews ?? [];
+  const evidenceAnnotations = data?.evidenceAnnotations ?? [];
   const selectedCase = cases.find(c => c.caseId === selectedCaseId) ?? cases[0] ?? null;
 
   const activeCount = cases.filter(c => c.stage === "active").length;
@@ -201,11 +274,28 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
 
   const selectedCaseMessages = selectedCase ? messages.filter(m => m.caseId === selectedCase.caseId) : [];
 
+  function workflowCompletion(c: PortalCaseItem): number {
+    let score = 0;
+    if (c.state.intake?.completedAt) score += 25;
+    if (c.evidenceCount > 0) score += 25;
+    if (c.criteriaCount >= 3) score += 25;
+    if (c.reviewedClaimsCount > 0 && c.pendingClaimsCount === 0) score += 25;
+    else if (c.reviewedClaimsCount > 0) score += 12;
+    return score;
+  }
+
   function selectNav(id: NavId) {
     setNav(id);
     setMobileOpen(false);
     setError("");
     setNotice("");
+  }
+
+  function openCaseWorkspace(caseId: string, sub: CaseSubView = "overview", docObjectId?: string) {
+    setSelectedCaseId(caseId);
+    setCaseSubView(sub);
+    if (docObjectId) setReviewObjectId(docObjectId);
+    selectNav("cases");
   }
 
   function addTaskSubmit(e: FormEvent) {
@@ -232,7 +322,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const activeTitle = NAV_ITEMS.find(i => i.id === nav)?.label || "Dashboard";
 
   return (
-    <div className={styles.shell}>
+    <div className={styles.shell} data-theme={theme}>
       <aside className={`${styles.sidebar} ${mobileOpen ? styles.sidebarOpen : ""}`} aria-label="Attorney navigation">
         <div className={styles.sidebarTop}>
           <div className={styles.brandWrap}>
@@ -304,6 +394,14 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 ))}
               </select>
             )}
+            {regionalTime && (
+              <span className={styles.clockBadge} title="Your local regional time">
+                <Clock size={13} aria-hidden="true" /> {regionalTime}
+              </span>
+            )}
+            <button type="button" className={styles.btnSecondary} onClick={toggleTheme} aria-label="Toggle light or dark mode">
+              {theme === "dark" ? <><Sun size={14} /> Light</> : <><Moon size={14} /> Dark</>}
+            </button>
             <a className={styles.btnSecondary} href="/workspace"><LayoutDashboard size={14} /> My workspace</a>
           </div>
         </header>
@@ -335,10 +433,10 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                           <strong>{c.applicantName} · {c.visaType}</strong>
                           <small>{c.field || "Field unset"} · {c.pendingClaimsCount} claim(s) awaiting review</small>
                         </div>
-                        <button type="button" className={styles.btnPrimary} onClick={() => { setSelectedCaseId(c.caseId); selectNav("cases"); }}>Open</button>
+                        <button type="button" className={styles.btnPrimary} onClick={() => openCaseWorkspace(c.caseId, "overview")}>Open</button>
                       </div>
                     ))}
-                    {!cases.some(c => c.pendingClaimsCount > 0) && <small style={{ color: "#64748b" }}>No claims awaiting attorney review right now.</small>}
+                    {!cases.some(c => c.pendingClaimsCount > 0) && <small style={{ color: "var(--at-muted)" }}>No claims awaiting attorney review right now.</small>}
                   </div>
                 </section>
 
@@ -351,7 +449,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                     {urgentItems.slice(0, 4).map((item, idx) => (
                       <div key={`${item.caseId}-${idx}`} className={styles.listRow}>
                         <div><strong>{item.applicant}</strong><small>{item.detail}</small></div>
-                        <button type="button" className={styles.btnSecondary} onClick={() => { setSelectedCaseId(item.caseId); selectNav("cases"); }}>Inspect</button>
+                        <button type="button" className={styles.btnSecondary} onClick={() => openCaseWorkspace(item.caseId, "evidence-review")}>Inspect</button>
                       </div>
                     ))}
                     {pendingTasks.filter(t => t.priority === "high").slice(0, 3).map(t => (
@@ -360,7 +458,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                         <span className={styles.pillRed}>Urgent</span>
                       </div>
                     ))}
-                    {!urgentItems.length && !pendingTasks.some(t => t.priority === "high") && <small style={{ color: "#64748b" }}>No urgent blockers or approaching deadlines.</small>}
+                    {!urgentItems.length && !pendingTasks.some(t => t.priority === "high") && <small style={{ color: "var(--at-muted)" }}>No urgent blockers or approaching deadlines.</small>}
                   </div>
                 </section>
 
@@ -376,7 +474,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                         <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => void portalAction({ action: "toggle_task", taskId: t.id, status: "completed" }, "Task completed.")}>Done</button>
                       </div>
                     ))}
-                    {!pendingTasks.length && <small style={{ color: "#64748b" }}>All tasks completed. Add tasks in Deadlines &amp; Tasks.</small>}
+                    {!pendingTasks.length && <small style={{ color: "var(--at-muted)" }}>All tasks completed. Add tasks in Deadlines &amp; Tasks.</small>}
                   </div>
                 </section>
 
@@ -397,7 +495,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                         <small>{new Date(doc.uploadedAt).toLocaleDateString()}</small>
                       </div>
                     ))}
-                    {!reviews.length && !allEvidence.length && <small style={{ color: "#64748b" }}>Recent uploads and review comments will appear here.</small>}
+                    {!reviews.length && !allEvidence.length && <small style={{ color: "var(--at-muted)" }}>Recent uploads and review comments will appear here.</small>}
                   </div>
                 </section>
 
@@ -409,10 +507,10 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                     {calendarItems.slice(0, 5).map(item => (
                       <div key={item.id} className={styles.listRow}>
                         <div><strong>{item.title}</strong><small>{item.category.replace("_", " ")}</small></div>
-                        <span className={styles.pillGold}>{item.dueAt || "Scheduled"}</span>
+                        <span className={styles.pillAmber}>{item.dueAt || "Scheduled"}</span>
                       </div>
                     ))}
-                    {!calendarItems.length && <small style={{ color: "#64748b" }}>No meetings or deadlines scheduled yet.</small>}
+                    {!calendarItems.length && <small style={{ color: "var(--at-muted)" }}>No meetings or deadlines scheduled yet.</small>}
                   </div>
                 </section>
 
@@ -423,57 +521,198 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                   <div className={styles.cardBody}>
                     <div className={styles.listRow}><strong>Assigned active cases</strong><span className={styles.pill}>{cases.length}</span></div>
                     <div className={styles.listRow}><strong>Pending tasks &amp; deadlines</strong><span className={styles.pillAmber}>{pendingTasks.length}</span></div>
-                    <div className={styles.listRow}><strong>Claims awaiting attorney review</strong><span className={styles.pillGold}>{reviewQueueClaims.length}</span></div>
+                    <div className={styles.listRow}><strong>Claims awaiting attorney review</strong><span className={styles.pillCyan}>{reviewQueueClaims.length}</span></div>
                   </div>
                 </section>
               </div>
             </>
           )}
 
+          {/* C. MY CASES — Dedicated Case Workspace (matching Image 1) */}
           {!loading && nav === "cases" && (
-            <div className={styles.split}>
-              <div className={styles.card}>
-                <div className={styles.cardHead}><h2>Assigned Cases ({cases.length})</h2></div>
-                <div className={styles.cardBody}>
-                  {cases.map(c => (
-                    <button key={c.caseId} type="button" onClick={() => setSelectedCaseId(c.caseId)} className={styles.listRow} style={{ textAlign: "left", cursor: "pointer", borderColor: selectedCase?.caseId === c.caseId ? "#c9a24d" : undefined, background: selectedCase?.caseId === c.caseId ? "#eef2f8" : undefined }}>
-                      <div>
-                        <strong>{c.applicantName}</strong>
-                        <small>{c.visaType} · {c.field || "Field unset"}</small>
-                        <small>{c.criteriaCount} criteria · {c.evidenceCount} files</small>
-                      </div>
-                      <span className={styles.pill}>{c.stage.replace("_", " ")}</span>
-                    </button>
-                  ))}
-                  {!cases.length && <small style={{ color: "#64748b" }}>No cases assigned yet.</small>}
-                </div>
-              </div>
+            selectedCase ? (
+              <>
+                <section className={styles.caseHero}>
+                  <div className={styles.caseHeroTop}>
+                    <div>
+                      <h2>Case: {selectedCase.caseId}</h2>
+                      <p>Applicant: {selectedCase.applicantName} · Assigned Attorney: {attorney.name}</p>
+                    </div>
+                    <span className={selectedCase.stage === "completed" ? styles.pillGreen : selectedCase.stage === "under_review" ? styles.pillAmber : styles.pillCyan}>
+                      {selectedCase.stage.replace("_", " ").replace(/\b\w/g, c => c.toUpperCase())}
+                    </span>
+                  </div>
 
-              <div className={styles.card}>
-                {selectedCase ? (
-                  <>
-                    <div className={styles.cardHead}>
-                      <h2>{selectedCase.applicantName} · {selectedCase.caseName}</h2>
-                      <span className={styles.pillGold}>{selectedCase.visaType}</span>
+                  <div className={styles.caseMetrics}>
+                    <div className={styles.caseMetric}><strong>{selectedCase.evidenceCount}</strong><span>Documents submitted</span></div>
+                    <div className={styles.caseMetric}><strong>{selectedCase.criteriaCount}</strong><span>Criteria selected</span></div>
+                    <div className={styles.caseMetric}><strong>{selectedCase.pendingClaimsCount + selectedCase.unresolvedFactsCount}</strong><span>Pending reviews</span></div>
+                    <div className={styles.caseMetric}><strong>{workflowCompletion(selectedCase)}%</strong><span>Workflow completion</span></div>
+                  </div>
+
+                  <div>
+                    <h3 style={{ margin: "0 0 10px", fontSize: 14, fontWeight: 700 }}>Case workspace navigation</h3>
+                    <div className={styles.caseNavGrid}>
+                      {CASE_NAV.map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          className={`${styles.caseNavBtn} ${caseSubView === item.id ? styles.caseNavBtnActive : ""}`}
+                          onClick={() => setCaseSubView(item.id)}
+                        >
+                          <span>{item.label}</span>
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      ))}
                     </div>
+                  </div>
+                </section>
+
+                {caseSubView === "overview" && (
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}><h2>Case Overview · {selectedCase.caseName}</h2></div>
                     <div className={styles.cardBody}>
-                      <div className={styles.kpiGrid} style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
-                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Role &amp; Org</span><span style={{ fontSize: 13, fontWeight: 600 }}>{[selectedCase.state.professional.role, selectedCase.state.professional.organization].filter(Boolean).join(" · ") || "—"}</span></div>
-                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Criteria</span><span style={{ fontSize: 13, fontWeight: 600 }}>{selectedCase.state.criteria.join(", ") || "None"}</span></div>
-                        <div className={styles.kpiCard}><span className={styles.kpiLabel}>Evidence Files</span><span style={{ fontSize: 13, fontWeight: 600 }}>{selectedCase.evidenceCount}</span></div>
-                      </div>
+                      <div className={styles.listRow}><div><strong>Visa Target &amp; Field</strong><small>{selectedCase.visaType} · {selectedCase.field || "Field unset"}</small></div></div>
                       <div className={styles.listRow}><div><strong>Intended U.S. Endeavor</strong><small>{selectedCase.state.professional.intendedWork || "Not provided yet."}</small></div></div>
-                      <div className={styles.listRow}><div><strong>Achievements Summary</strong><small>{selectedCase.state.professional.achievements || "Not provided yet."}</small></div></div>
-                      <div className={styles.row}>
-                        <button type="button" className={styles.btnPrimary} onClick={() => selectNav("drafts")}>Review Petition Drafts</button>
-                        <button type="button" className={styles.btnSecondary} onClick={() => selectNav("evidence")}>Inspect Evidence</button>
-                        <button type="button" className={styles.btnSecondary} onClick={() => selectNav("messages")}>Message Applicant</button>
-                      </div>
+                      <div className={styles.listRow}><div><strong>Admin Handoff Note</strong><small>{selectedCase.adminNote || "No admin handoff notes."}</small></div></div>
                     </div>
-                  </>
-                ) : <div className={styles.cardBody}><small>Select a case to view details.</small></div>}
-              </div>
-            </div>
+                  </div>
+                )}
+
+                {caseSubView === "profile" && (
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}><h2>Applicant Profile</h2></div>
+                    <div className={styles.cardBody}>
+                      <div className={styles.listRow}><div><strong>Full Legal Name</strong><small>{selectedCase.state.profile.fullName || selectedCase.applicantName}</small></div></div>
+                      <div className={styles.listRow}><div><strong>Contact Email &amp; Phone</strong><small>{[selectedCase.state.profile.email || selectedCase.applicantEmail, selectedCase.state.profile.phone].filter(Boolean).join(" · ") || "—"}</small></div></div>
+                      <div className={styles.listRow}><div><strong>Role &amp; Organization</strong><small>{[selectedCase.state.professional.role, selectedCase.state.professional.organization].filter(Boolean).join(" · ") || "—"}</small></div></div>
+                      <div className={styles.listRow}><div><strong>Career Timeline</strong><small>{selectedCase.state.professional.timeline || "Not provided yet."}</small></div></div>
+                      <div className={styles.listRow}><div><strong>Key Achievements</strong><small>{selectedCase.state.professional.achievements || "Not provided yet."}</small></div></div>
+                    </div>
+                  </div>
+                )}
+
+                {caseSubView === "evidence-review" && (
+                  <EvidenceReviewSystem
+                    caseItem={selectedCase}
+                    reviews={evidenceReviews}
+                    annotations={evidenceAnnotations}
+                    busy={busy}
+                    onPortalAction={portalAction}
+                    initialObjectId={reviewObjectId}
+                  />
+                )}
+
+                {caseSubView === "criteria" && (
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}><h2>EB-1A Criteria ({selectedCase.criteriaCount})</h2></div>
+                    <div className={styles.cardBody}>
+                      {selectedCase.state.criteria.map(cid => {
+                        const info = CRITERIA.find(c => c.id === cid);
+                        return (
+                          <div key={cid} className={styles.listRow}>
+                            <div><strong>{cid} · {info?.title || cid}</strong><small>{info?.description}</small></div>
+                            <span className={styles.pillCyan}>Selected</span>
+                          </div>
+                        );
+                      })}
+                      {!selectedCase.state.criteria.length && <small style={{ color: "var(--at-muted)" }}>No EB-1A criteria selected yet.</small>}
+                    </div>
+                  </div>
+                )}
+
+                {caseSubView === "final-merits" && (
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}><h2>Final Merits Review</h2></div>
+                    <div className={styles.cardBody}>
+                      <div className={styles.listRow}><div><strong>Criteria Satisfied / Selected</strong><small>{selectedCase.criteriaCount} selected (USCIS requires at least 3 regulatory criteria + Kazarian final merits)</small></div></div>
+                      <div className={styles.listRow}><div><strong>Attorney-Reviewed Claims</strong><small>{selectedCase.reviewedClaimsCount} reviewed · {selectedCase.pendingClaimsCount} pending</small></div></div>
+                      <div className={styles.listRow}><div><strong>Unresolved Factual Issues</strong><small>{selectedCase.unresolvedFactsCount} open</small></div></div>
+                    </div>
+                  </div>
+                )}
+
+                {caseSubView === "petition-draft" && (
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}><h2>Petition Draft</h2></div>
+                    <div className={styles.cardBody}>
+                      {[
+                        ...Object.entries(selectedCase.state.runs || {}).flatMap(([cid, run]) =>
+                          (run.result?.claims || []).map(claim => ({ cid, claim })),
+                        ),
+                        ...(selectedCase.state.composition?.claims || []).map(claim => ({ cid: "Final Composition", claim })),
+                      ].map(({ cid, claim }) => (
+                        <div key={claim.id} className={styles.claimCard}>
+                          <div className={styles.row} style={{ justifyContent: "space-between" }}>
+                            <strong>{cid} · Revision {claim.revision}</strong>
+                            <span className={claim.reviewStatus === "attorney_reviewed" ? styles.pillGreen : styles.pillAmber}>{claim.reviewStatus}</span>
+                          </div>
+                          <p className={styles.claimText}>{claim.text}</p>
+                          <div className={styles.row}>
+                            <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => void reviewClaim(selectedCase.caseId, claim.id, true)}><CheckCircle2 size={14} /> Approve &amp; Lock</button>
+                            <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => void reviewClaim(selectedCase.caseId, claim.id, false)}>Request Revision</button>
+                          </div>
+                        </div>
+                      ))}
+                      {Object.values(selectedCase.state.runs || {}).every(r => !r.result?.claims?.length) && !selectedCase.state.composition?.claims?.length && (
+                        <small style={{ color: "var(--at-muted)" }}>No drafted sections or claims yet.</small>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {caseSubView === "recommendations" && (
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}><h2>Recommendations</h2></div>
+                    <div className={styles.cardBody}>
+                      <button type="button" className={styles.btnPrimary} onClick={() => runAssistantAnalysis("Generate case recommendations")}>Generate Grounded Recommendations</button>
+                      {aiOutput && <pre style={{ background: "#05070e", color: "#e2e8f0", padding: 14, borderRadius: 3, whiteSpace: "pre-wrap", fontSize: 13, margin: 0 }}>{aiOutput}</pre>}
+                    </div>
+                  </div>
+                )}
+
+                {caseSubView === "chat" && (
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}><h2>Chat &amp; Comments · {selectedCase.applicantName}</h2></div>
+                    <div className={styles.cardBody}>
+                      <div className={styles.msgThread}>
+                        {selectedCaseMessages.map(m => (
+                          <div key={m.id} className={`${styles.msgBubble} ${m.senderRole === "attorney" ? styles.msgAttorney : ""}`}>
+                            <div className={styles.row} style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                              <strong>{m.senderName} ({m.senderRole})</strong>
+                              <small style={{ color: "var(--at-muted)" }}>{new Date(m.createdAt * 1000).toLocaleString()}</small>
+                            </div>
+                            <div>{m.body}</div>
+                          </div>
+                        ))}
+                        {!selectedCaseMessages.length && <small style={{ color: "var(--at-muted)" }}>No messages yet.</small>}
+                      </div>
+                      <form onSubmit={sendMessageSubmit} style={{ display: "grid", gap: 8 }}>
+                        <textarea className={styles.textarea} rows={3} required value={msgText} onChange={e => setMsgText(e.target.value)} placeholder="Send a secure update or document request…" />
+                        <div><button type="submit" className={styles.btnPrimary} disabled={busy}><Send size={14} /> Send message</button></div>
+                      </form>
+                    </div>
+                  </div>
+                )}
+
+                {caseSubView === "activity" && (
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}><h2>Activity History</h2></div>
+                    <div className={styles.cardBody}>
+                      {(selectedCase.state.activities || []).map(a => (
+                        <div key={a.id} className={styles.listRow}>
+                          <div><strong>{a.title}</strong><small>{a.detail}</small></div>
+                          <small>{new Date(a.at).toLocaleString()}</small>
+                        </div>
+                      ))}
+                      {!selectedCase.state.activities?.length && <small style={{ color: "var(--at-muted)" }}>No activity recorded yet.</small>}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className={styles.card}><div className={styles.cardBody}><small>No cases assigned to you yet.</small></div></div>
+            )
           )}
 
           {!loading && nav === "review-queue" && (
@@ -494,7 +733,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                     </div>
                   </article>
                 ))}
-                {!reviewQueueClaims.length && <small style={{ color: "#64748b" }}>All claims across assigned cases have been reviewed.</small>}
+                {!reviewQueueClaims.length && <small style={{ color: "var(--at-muted)" }}>All claims across assigned cases have been reviewed.</small>}
               </div>
             </div>
           )}
@@ -504,21 +743,30 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
               <div className={styles.cardHead}><h2>Evidence Library ({allEvidence.length} files across assigned cases)</h2></div>
               <div className={styles.tableWrap}>
                 <table className={styles.table}>
-                  <thead><tr><th>File</th><th>Applicant</th><th>Criteria</th><th>Status</th><th>Size</th><th>Action</th></tr></thead>
+                  <thead><tr><th>File</th><th>Applicant</th><th>Criteria</th><th>Review Status</th><th>Size</th><th>Action</th></tr></thead>
                   <tbody>
-                    {allEvidence.map(({ caseItem, doc }) => (
-                      <tr key={`${caseItem.caseId}-${doc.id}`}>
-                        <td><strong>{doc.name}</strong><div style={{ fontSize: 11, color: "#64748b" }}>{doc.kind}</div></td>
-                        <td>{caseItem.applicantName}</td>
-                        <td>{doc.associations.length ? doc.associations.map(a => `${a.criterion} (${a.status})`).join(", ") : "Unmapped"}</td>
-                        <td><span className={styles.pill}>{doc.status}</span></td>
-                        <td>{Math.max(1, Math.round(doc.bytes / 1024))} KB</td>
-                        <td><a className={styles.btnSecondary} href={`/api/attorney/evidence?caseId=${encodeURIComponent(caseItem.caseId)}&objectId=${encodeURIComponent(doc.objectId || doc.id)}`}><Download size={13} /> Download</a></td>
-                      </tr>
-                    ))}
+                    {allEvidence.map(({ caseItem, doc }) => {
+                      const objId = doc.objectId || doc.id;
+                      const rev = evidenceReviews.find(r => r.caseId === caseItem.caseId && r.objectId === objId);
+                      return (
+                        <tr key={`${caseItem.caseId}-${doc.id}`}>
+                          <td><strong>{doc.name}</strong><div style={{ fontSize: 11, color: "var(--at-muted)" }}>{doc.kind}</div></td>
+                          <td>{caseItem.applicantName}</td>
+                          <td>{doc.associations.length ? doc.associations.map(a => `${a.criterion}`).join(", ") : "Unmapped"}</td>
+                          <td><span className={styles.pill}>{rev?.reviewStatus.replace("_", " ") || "not reviewed"}</span></td>
+                          <td>{Math.max(1, Math.round(doc.bytes / 1024))} KB</td>
+                          <td>
+                            <div className={styles.row}>
+                              <button type="button" className={styles.btnPrimary} onClick={() => openCaseWorkspace(caseItem.caseId, "evidence-review", doc.id)}>Review</button>
+                              <a className={styles.btnSecondary} href={`/api/attorney/evidence?caseId=${encodeURIComponent(caseItem.caseId)}&objectId=${encodeURIComponent(objId)}`}><Download size={13} /></a>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
-                {!allEvidence.length && <div className={styles.cardBody}><small style={{ color: "#64748b" }}>No uploaded files in assigned cases yet.</small></div>}
+                {!allEvidence.length && <div className={styles.cardBody}><small style={{ color: "var(--at-muted)" }}>No uploaded files in assigned cases yet.</small></div>}
               </div>
             </div>
           )}
@@ -540,7 +788,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                           <strong>{cid} · Revision {claim.revision}</strong>
                           <div className={styles.row}>
                             <span className={`${styles.pill} ${claim.reviewStatus === "attorney_reviewed" ? styles.pillGreen : styles.pillAmber}`}>{claim.reviewStatus}</span>
-                            {claim.locked && <span className={styles.pillGold}>Locked</span>}
+                            {claim.locked && <span className={styles.pillCyan}>Locked</span>}
                           </div>
                         </div>
                         <p className={styles.claimText}>{claim.text}</p>
@@ -551,7 +799,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                       </div>
                     ))}
                     {Object.values(selectedCase.state.runs || {}).every(r => !r.result?.claims?.length) && !selectedCase.state.composition?.claims?.length && (
-                      <small style={{ color: "#64748b" }}>No drafted criterion sections or claims in this case yet.</small>
+                      <small style={{ color: "var(--at-muted)" }}>No drafted criterion sections or claims in this case yet.</small>
                     )}
                   </>
                 ) : <small>Select an assigned case to review drafts.</small>}
@@ -583,7 +831,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                       <a className={styles.btnSecondary} href={g.sourceUrl} target="_blank" rel="noreferrer">Open</a>
                     </div>
                   ))}
-                  {!guidance.length && <small style={{ color: "#64748b" }}>No cached USCIS guidance snapshots yet. Use the USCIS Manual link above.</small>}
+                  {!guidance.length && <small style={{ color: "var(--at-muted)" }}>No cached USCIS guidance snapshots yet. Use the USCIS Manual link above.</small>}
                 </div>
               </section>
             </div>
@@ -600,12 +848,12 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                         <div key={m.id} className={`${styles.msgBubble} ${m.senderRole === "attorney" ? styles.msgAttorney : ""}`}>
                           <div className={styles.row} style={{ justifyContent: "space-between", marginBottom: 4 }}>
                             <strong>{m.senderName} ({m.senderRole})</strong>
-                            <small style={{ color: "#64748b" }}>{new Date(m.createdAt * 1000).toLocaleString()}</small>
+                            <small style={{ color: "var(--at-muted)" }}>{new Date(m.createdAt * 1000).toLocaleString()}</small>
                           </div>
                           <div>{m.body}</div>
                         </div>
                       ))}
-                      {!selectedCaseMessages.length && <small style={{ color: "#64748b" }}>No messages on this case yet. Start a thread below.</small>}
+                      {!selectedCaseMessages.length && <small style={{ color: "var(--at-muted)" }}>No messages on this case yet. Start a thread below.</small>}
                     </div>
                     <form onSubmit={sendMessageSubmit} style={{ display: "grid", gap: 8 }}>
                       <textarea className={styles.textarea} rows={3} required value={msgText} onChange={e => setMsgText(e.target.value)} placeholder="Send a secure update or document request to the applicant…" />
@@ -631,7 +879,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                   <button type="button" className={styles.btnPrimary} disabled={!selectedCase || !aiPrompt.trim()} onClick={() => runAssistantAnalysis(aiPrompt)}>Run Check</button>
                 </div>
                 {aiOutput && (
-                  <pre style={{ background: "#0f1a2e", color: "#e8edf5", padding: 14, borderRadius: 6, whiteSpace: "pre-wrap", fontSize: 13, lineHeight: 1.55, margin: 0 }}>{aiOutput}</pre>
+                  <pre style={{ background: "#05070e", color: "#e2e8f0", padding: 14, borderRadius: 3, whiteSpace: "pre-wrap", fontSize: 13, lineHeight: 1.55, margin: 0 }}>{aiOutput}</pre>
                 )}
               </div>
             </div>
@@ -679,7 +927,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                       </button>
                     </div>
                   ))}
-                  {!tasks.length && <small style={{ color: "#64748b" }}>No tasks yet.</small>}
+                  {!tasks.length && <small style={{ color: "var(--at-muted)" }}>No tasks yet.</small>}
                 </div>
               </section>
             </div>
