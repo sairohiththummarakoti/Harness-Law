@@ -541,7 +541,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                           <strong>{c.applicantName} · {c.visaType}</strong>
                           <small>{c.field || "Field unset"} · {c.pendingClaimsCount} claim(s) awaiting review</small>
                         </div>
-                        <button type="button" className={styles.btnPrimary} onClick={() => openCaseWorkspace(c.caseId, "overview")}>Open</button>
+                        <button type="button" className={styles.btnSecondary} onClick={() => openCaseWorkspace(c.caseId, "overview")}>Open</button>
                       </div>
                     ))}
                     {!cases.some(c => c.pendingClaimsCount > 0) && <small style={{ color: "var(--at-muted)" }}>No claims awaiting attorney review right now.</small>}
@@ -855,7 +855,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                           <td>{Math.max(1, Math.round(doc.bytes / 1024))} KB</td>
                           <td>
                             <div className={styles.row}>
-                              <button type="button" className={styles.btnPrimary} onClick={() => openCaseWorkspace(caseItem.caseId, "evidence-review", doc.id)}>Review</button>
+                              <button type="button" className={styles.btnSecondary} onClick={() => openCaseWorkspace(caseItem.caseId, "evidence-review", doc.id)}>Review</button>
                               <a className={styles.btnSecondary} href={`/api/attorney/evidence?caseId=${encodeURIComponent(caseItem.caseId)}&objectId=${encodeURIComponent(objId)}`}><Download size={13} /></a>
                             </div>
                           </td>

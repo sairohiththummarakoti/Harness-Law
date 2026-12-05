@@ -521,7 +521,7 @@ export default function PetitionEditor({
                     value={citePage}
                     onChange={e => setCitePage(Math.max(1, Number(e.target.value) || 1))}
                   />
-                  <button type="button" className={styles.btnPrimary} style={{ flex: 1 }} onClick={insertCitationIntoActiveSection}>
+                  <button type="button" className={styles.btnSecondary} style={{ flex: 1 }} onClick={insertCitationIntoActiveSection}>
                     Insert Citation
                   </button>
                 </div>

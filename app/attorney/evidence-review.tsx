@@ -315,7 +315,7 @@ export default function EvidenceReviewSystem({
                 </div>
                 <div className={styles.row}>
                   <input className={styles.input} style={{ flex: 1 }} placeholder="Attorney comment or annotation…" value={annComment} onChange={e => setAnnComment(e.target.value)} />
-                  <button type="submit" className={styles.btnPrimary} disabled={busy}>Add</button>
+                  <button type="submit" className={styles.btnSecondary} disabled={busy}>Add</button>
                 </div>
               </form>
               {docAnnotations.map(a => (
@@ -352,8 +352,8 @@ export default function EvidenceReviewSystem({
           <div style={{ display: "grid", gap: 4 }}>
             <span style={{ fontSize: 12, fontWeight: 700 }}>Evidence Role</span>
             <div className={styles.row}>
-              <button type="button" className={roleTier === "primary" ? styles.btnPrimary : styles.btnSecondary} onClick={() => setRoleTier("primary")}>Primary Evidence</button>
-              <button type="button" className={roleTier === "supporting" ? styles.btnPrimary : styles.btnSecondary} onClick={() => setRoleTier("supporting")}>Supporting</button>
+              <button type="button" className={roleTier === "primary" ? styles.btnToggleActive : styles.btnSecondary} onClick={() => setRoleTier("primary")}>Primary Evidence</button>
+              <button type="button" className={roleTier === "supporting" ? styles.btnToggleActive : styles.btnSecondary} onClick={() => setRoleTier("supporting")}>Supporting</button>
             </div>
           </div>
 
@@ -362,7 +362,7 @@ export default function EvidenceReviewSystem({
             <strong>Suggested EB-1A Criteria (AI Recommendation)</strong>
             <small>{aiSuggestedCriteria.length ? aiSuggestedCriteria.join(", ") : "No automated suggestions yet"} · Status: {aiStatus}</small>
             <div className={styles.row}>
-              <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => {
+              <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => {
                 setAiStatus("accepted");
                 const merged = [...new Set([...criteria, ...aiSuggestedCriteria])];
                 setCriteria(merged);
@@ -383,7 +383,7 @@ export default function EvidenceReviewSystem({
                 <button
                   key={c.id}
                   type="button"
-                  className={criteria.includes(c.id) ? styles.btnPrimary : styles.btnSecondary}
+                  className={criteria.includes(c.id) ? styles.btnToggleActive : styles.btnSecondary}
                   style={{ padding: "3px 7px", fontSize: 11 }}
                   onClick={() => toggleCriterion(c.id)}
                 >

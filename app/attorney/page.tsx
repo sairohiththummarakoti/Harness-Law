@@ -1,10 +1,15 @@
 import type { Metadata } from 'next';
+import { Inter, JetBrains_Mono, Source_Serif_4 } from 'next/font/google';
 import { env } from 'cloudflare:workers';
 import { getAppUser } from '@/app/auth';
 import { getAttorneyAccess } from '@/lib/attorney/access';
 import { BrandLogo } from '@/components/brand-logo';
 import AttorneyDashboard from './attorney-dashboard';
 import styles from './attorney.module.css';
+
+const inter = Inter({ subsets: ['latin'], variable: '--font-ui', display: 'swap' });
+const sourceSerif = Source_Serif_4({ subsets: ['latin'], variable: '--font-serif', display: 'swap' });
+const jetbrainsMono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-mono', display: 'swap' });
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Attorney Portal · Harness Law', robots: { index: false, follow: false } };
@@ -21,7 +26,11 @@ export default async function AttorneyPage() {
   }
 
   if (access && user) {
-    return <AttorneyDashboard attorney={access} userId={user.userId} />;
+    return (
+      <div className={`${inter.variable} ${sourceSerif.variable} ${jetbrainsMono.variable}`}>
+        <AttorneyDashboard attorney={access} userId={user.userId} />
+      </div>
+    );
   }
 
   return (
