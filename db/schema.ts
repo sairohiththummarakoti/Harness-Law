@@ -248,3 +248,26 @@ export const attorneyReviews = sqliteTable('attorney_reviews', {
   note: text('note').notNull(),
   createdAt: integer('created_at').notNull(),
 }, table => [index('attorney_reviews_case').on(table.caseId, table.createdAt)]);
+
+export const attorneyTasks = sqliteTable('attorney_tasks', {
+  id: text('id').primaryKey(),
+  attorneyId: text('attorney_id').notNull(),
+  caseId: text('case_id'),
+  title: text('title').notNull(),
+  category: text('category').notNull(),
+  dueAt: text('due_at'),
+  priority: text('priority').notNull(),
+  status: text('status').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('attorney_tasks_attorney_status').on(table.attorneyId, table.status)]);
+
+export const clientMessages = sqliteTable('client_messages', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  ownerId: text('owner_id').notNull(),
+  senderRole: text('sender_role').notNull(),
+  senderId: text('sender_id').notNull(),
+  senderName: text('sender_name').notNull(),
+  body: text('body').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('client_messages_case_created').on(table.caseId, table.createdAt)]);
