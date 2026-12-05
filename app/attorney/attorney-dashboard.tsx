@@ -81,6 +81,58 @@ const CASE_NAV: { id: CaseSubView; label: string }[] = [
   { id: "activity", label: "Activity History" },
 ];
 
+const VALID_NAV_IDS = new Set<NavId>(NAV_ITEMS.map(item => item.id));
+const VALID_CASE_VIEWS = new Set<CaseSubView>(CASE_NAV.map(item => item.id));
+
+function readUrlNavigationState(): {
+  nav: NavId;
+  caseId: string;
+  caseSubView: CaseSubView;
+  doc: string | undefined;
+} {
+  if (typeof window === "undefined") {
+    return { nav: "dashboard", caseId: "", caseSubView: "overview", doc: undefined };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawNav = params.get("section") as NavId | null;
+  const rawView = params.get("view") as CaseSubView | null;
+  const rawCaseId = params.get("caseId") || "";
+  const rawDoc = params.get("doc") || undefined;
+  return {
+    nav: rawNav && VALID_NAV_IDS.has(rawNav) ? rawNav : "dashboard",
+    caseId: rawCaseId,
+    caseSubView: rawView && VALID_CASE_VIEWS.has(rawView) ? rawView : "overview",
+    doc: rawDoc,
+  };
+}
+
+function syncUrlNavigationState(
+  nextNav: NavId,
+  nextCaseId: string,
+  nextView: CaseSubView,
+  nextDoc: string | undefined,
+  push = true,
+) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (nextNav === "dashboard") url.searchParams.delete("section");
+  else url.searchParams.set("section", nextNav);
+
+  if (nextCaseId) url.searchParams.set("caseId", nextCaseId);
+  else url.searchParams.delete("caseId");
+
+  if (nextNav === "cases" && nextView !== "overview") url.searchParams.set("view", nextView);
+  else url.searchParams.delete("view");
+
+  if (nextNav === "cases" && nextView === "evidence-review" && nextDoc) url.searchParams.set("doc", nextDoc);
+  else url.searchParams.delete("doc");
+
+  const nextHref = `${url.pathname}${url.search}${url.hash}`;
+  if (nextHref === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
+  if (push) window.history.pushState(null, "", nextHref);
+  else window.history.replaceState(null, "", nextHref);
+}
+
 export default function AttorneyDashboard({ attorney, userId }: { attorney: AttorneyAccess; userId: string }) {
   const [nav, setNav] = useState<NavId>("dashboard");
   const [caseSubView, setCaseSubView] = useState<CaseSubView>("overview");
@@ -103,6 +155,19 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const [claimNotes, setClaimNotes] = useState<Record<string, string>>({});
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiOutput, setAiOutput] = useState("");
+
+  useEffect(() => {
+    const applyFromUrl = () => {
+      const initial = readUrlNavigationState();
+      setNav(initial.nav);
+      if (initial.caseId) setSelectedCaseId(initial.caseId);
+      setCaseSubView(initial.caseSubView);
+      setReviewObjectId(initial.doc);
+    };
+    applyFromUrl();
+    window.addEventListener("popstate", applyFromUrl);
+    return () => window.removeEventListener("popstate", applyFromUrl);
+  }, []);
 
   useEffect(() => {
     try {
@@ -150,7 +215,9 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       .then(payload => {
         if (!active) return;
         setData(payload);
-        if (payload.cases.length) setSelectedCaseId(prev => prev || payload.cases[0].caseId);
+        if (payload.cases.length) {
+          setSelectedCaseId(prev => (prev && payload.cases.some(c => c.caseId === prev)) ? prev : payload.cases[0].caseId);
+        }
       })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Could not load attorney portal."); })
       .finally(() => { if (active) setLoading(false); });
@@ -289,13 +356,28 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
     setMobileOpen(false);
     setError("");
     setNotice("");
+    syncUrlNavigationState(id, selectedCaseId, caseSubView, reviewObjectId);
   }
 
   function openCaseWorkspace(caseId: string, sub: CaseSubView = "overview", docObjectId?: string) {
     setSelectedCaseId(caseId);
     setCaseSubView(sub);
     if (docObjectId) setReviewObjectId(docObjectId);
-    selectNav("cases");
+    setNav("cases");
+    setMobileOpen(false);
+    setError("");
+    setNotice("");
+    syncUrlNavigationState("cases", caseId, sub, docObjectId ?? reviewObjectId);
+  }
+
+  function selectCaseSubView(sub: CaseSubView) {
+    setCaseSubView(sub);
+    syncUrlNavigationState("cases", selectedCaseId, sub, reviewObjectId);
+  }
+
+  function handleSelectCaseChange(caseId: string) {
+    setSelectedCaseId(caseId);
+    syncUrlNavigationState(nav, caseId, caseSubView, reviewObjectId, false);
   }
 
   function addTaskSubmit(e: FormEvent) {
@@ -387,7 +469,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 aria-label="Active case"
                 className={styles.caseSelect}
                 value={selectedCase?.caseId || ""}
-                onChange={e => setSelectedCaseId(e.target.value)}
+                onChange={e => handleSelectCaseChange(e.target.value)}
               >
                 {cases.map(c => (
                   <option key={c.caseId} value={c.caseId}>{c.applicantName} · {c.visaType}</option>
@@ -558,7 +640,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                           key={item.id}
                           type="button"
                           className={`${styles.caseNavBtn} ${caseSubView === item.id ? styles.caseNavBtnActive : ""}`}
-                          onClick={() => setCaseSubView(item.id)}
+                          onClick={() => selectCaseSubView(item.id)}
                         >
                           <span>{item.label}</span>
                           <ChevronRight size={14} aria-hidden="true" />
