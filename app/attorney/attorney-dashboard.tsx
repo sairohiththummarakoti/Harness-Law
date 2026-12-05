@@ -147,7 +147,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const [nav, setNav] = useState<NavId>("dashboard");
   const [caseSubView, setCaseSubView] = useState<CaseSubView>("overview");
   const [reviewObjectId, setReviewObjectId] = useState<string | undefined>(undefined);
-  const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [regionalTime, setRegionalTime] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [data, setData] = useState<PortalPayload | null>(null);
