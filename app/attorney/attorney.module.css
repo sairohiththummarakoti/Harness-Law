@@ -435,16 +435,143 @@
 .actionsRow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .errorBox { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 10px 12px; border-radius: var(--at-radius); font-size: 13px; }
 .noticeBox { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; padding: 10px 12px; border-radius: var(--at-radius); font-size: 13px; }
+.warningBox { background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); color: var(--at-text); padding: 10px 12px; border-radius: var(--at-radius); font-size: 13px; }
+.empty { margin: 0; font-size: 12.5px; color: var(--at-muted); }
+.twoCol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pillSlate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--at-radius);
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--at-surface-alt);
+  border: 1px solid var(--at-border);
+  color: var(--at-muted);
+}
+
+/* Stage 1 & Stage 2 Legal Review */
+.stageBanner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: var(--at-surface);
+  border: 1px solid var(--at-border);
+  border-radius: var(--at-radius);
+  border-left: 3px solid var(--at-accent);
+}
+.stageTabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.stageTab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--at-border);
+  border-radius: var(--at-radius);
+  background: var(--at-surface-alt);
+  color: var(--at-text);
+  cursor: pointer;
+  text-align: left;
+}
+.stageTab small { display: block; font-size: 11px; color: var(--at-muted); }
+.stageTabActive {
+  border-color: var(--at-accent);
+  background: var(--at-accent-soft);
+}
+.stageMeta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.legalSplit { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
+.criteriaList { display: grid; max-height: 760px; overflow-y: auto; }
+.criterionItem {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid var(--at-border);
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--at-text);
+  text-align: left;
+  cursor: pointer;
+}
+.criterionItem small { font-size: 11.5px; color: var(--at-muted); }
+.criterionItemActive {
+  background: var(--at-accent-soft);
+  border-left-color: var(--at-accent);
+}
+.applicantTag {
+  display: inline-block;
+  width: fit-content;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #06b6d4;
+}
+.criteriaSummaryStrip { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Word-like Petition & Recommendation Editor */
+.wordRibbon {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: var(--at-surface);
+  border: 1px solid var(--at-border);
+  border-radius: var(--at-radius);
+  border-top: 3px solid var(--at-accent);
+}
+.wordGrid { display: grid; grid-template-columns: 260px minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.wordPageWrap {
+  background: var(--at-surface-alt);
+  border: 1px solid var(--at-border);
+  border-radius: var(--at-radius);
+  padding: 18px;
+  min-height: 620px;
+}
+.wordPage {
+  background: var(--at-surface);
+  border: 1px solid var(--at-border);
+  border-radius: 2px;
+  padding: 28px 32px;
+  min-height: 580px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+}
+.wordTextarea {
+  width: 100%;
+  min-height: 430px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  background: transparent;
+  color: var(--at-text);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14.5px;
+  line-height: 1.75;
+}
+.compareBox {
+  padding: 8px 10px;
+  background: var(--at-surface);
+  border: 1px solid var(--at-border);
+  border-radius: var(--at-radius);
+  max-height: 180px;
+  overflow-y: auto;
+}
 .mobileBtn { display: none; }
 
 @media (max-width: 1240px) {
-  .reviewShell { grid-template-columns: 1fr; }
+  .reviewShell, .wordGrid { grid-template-columns: 1fr; }
   .reviewPanel { max-height: none; }
 }
 @media (max-width: 1080px) {
   .kpiGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .span6, .span4, .span8 { grid-column: span 12; }
-  .caseNavGrid { grid-template-columns: 1fr; }
+  .caseNavGrid, .legalSplit, .twoCol { grid-template-columns: 1fr; }
 }
 @media (max-width: 820px) {
   .shell { grid-template-columns: 1fr; }

@@ -3,15 +3,40 @@ import { AttorneyCaseError } from './cases.ts';
 
 export type AttorneyPortalDb = Pick<D1Database, 'prepare' | 'batch'>;
 
+export type TaskCategory =
+  | 'review_evidence'
+  | 'approve_mapping'
+  | 'edit_draft'
+  | 'deadline'
+  | 'meeting'
+  | 'profile_review'
+  | 'criterion_review'
+  | 'recommendation_review'
+  | 'final_merits'
+  | 'petition_approval';
+
+export type TaskPriority = 'low' | 'normal' | 'high' | 'urgent';
+export type TaskStatus = 'pending' | 'in_progress' | 'blocked' | 'completed';
+
+export interface AttorneyTaskComment {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: number;
+}
+
 export interface AttorneyTaskRecord {
   id: string;
   attorneyId: string;
   caseId: string | null;
   title: string;
-  category: 'review_evidence' | 'approve_mapping' | 'edit_draft' | 'deadline' | 'meeting';
+  category: TaskCategory;
   dueAt: string | null;
-  priority: 'high' | 'normal';
-  status: 'pending' | 'completed';
+  priority: TaskPriority;
+  status: TaskStatus;
+  assignedTo: string;
+  relatedObjectId: string | null;
+  comments: AttorneyTaskComment[];
   createdAt: number;
 }
 
@@ -92,6 +117,74 @@ export interface EvidenceAnnotationRecord {
   createdAt: number;
 }
 
+export type CriterionReviewStatus =
+  | 'not_reviewed'
+  | 'under_review'
+  | 'satisfied'
+  | 'needs_clarification'
+  | 'not_met';
+
+export interface CriterionAssessmentRecord {
+  id: string;
+  caseId: string;
+  attorneyId: string;
+  criterion: string;
+  reviewStatus: CriterionReviewStatus;
+  assessmentNotes: string;
+  strengths: string;
+  weaknesses: string;
+  missingEvidence: string;
+  legalAuthorities: string;
+  checklist: string[];
+  updatedAt: number;
+}
+
+export type FinalMeritsStatus = 'pending' | 'ready' | 'recommended' | 'insufficient';
+
+export interface FinalMeritsRecord {
+  id: string;
+  caseId: string;
+  attorneyId: string;
+  determinationStatus: FinalMeritsStatus;
+  sustainedAcclaim: string;
+  overallImpact: string;
+  totalityAssessment: string;
+  topOfFieldConclusion: string;
+  updatedAt: number;
+}
+
+export interface PetitionCitationRef {
+  sourceId: string;
+  exhibit: string;
+  name: string;
+  version: number;
+  page: number;
+  quote?: string;
+}
+
+export interface PetitionSectionRecord {
+  id: string;
+  title: string;
+  criterion: string;
+  body: string;
+  aiGenerated: boolean;
+  overridden: boolean;
+  citations: PetitionCitationRef[];
+}
+
+export interface PetitionDraftRecord {
+  id: string;
+  caseId: string;
+  attorneyId: string;
+  docKind: 'petition' | 'recommendation';
+  title: string;
+  version: number;
+  approvalStatus: 'draft' | 'under_review' | 'approved';
+  sections: PetitionSectionRecord[];
+  metadata: Record<string, string>;
+  createdAt: number;
+}
+
 export async function getAttorneyPortalData(db: AttorneyPortalDb, attorneyId: string) {
   const { results: caseRows } = await db.prepare(`
     SELECT a.id AS assignment_id, a.case_id, a.owner_id, a.admin_note, a.assigned_at,
@@ -167,20 +260,23 @@ export async function getAttorneyPortalData(db: AttorneyPortalDb, attorneyId: st
   }
 
   const { results: taskRows } = await db.prepare(`
-    SELECT id, attorney_id, case_id, title, category, due_at, priority, status, created_at
+    SELECT id, attorney_id, case_id, title, category, due_at, priority, status, assigned_to, related_object_id, comments_json, created_at
     FROM attorney_tasks
     WHERE attorney_id = ?
-    ORDER BY status ASC, COALESCE(due_at, '9999-12-31') ASC, created_at DESC
+    ORDER BY CASE status WHEN 'completed' THEN 1 ELSE 0 END ASC, COALESCE(due_at, '9999-12-31') ASC, created_at DESC
     LIMIT 200
   `).bind(attorneyId).all<{
     id: string;
     attorney_id: string;
     case_id: string | null;
     title: string;
-    category: AttorneyTaskRecord['category'];
+    category: TaskCategory;
     due_at: string | null;
-    priority: AttorneyTaskRecord['priority'];
-    status: AttorneyTaskRecord['status'];
+    priority: TaskPriority;
+    status: TaskStatus;
+    assigned_to: string | null;
+    related_object_id: string | null;
+    comments_json: string | null;
     created_at: number;
   }>();
 
@@ -247,17 +343,24 @@ export async function getAttorneyPortalData(db: AttorneyPortalDb, attorneyId: st
 
   return {
     cases,
-    tasks: (taskRows ?? []).map(t => ({
-      id: t.id,
-      attorneyId: t.attorney_id,
-      caseId: t.case_id,
-      title: t.title,
-      category: t.category,
-      dueAt: t.due_at,
-      priority: t.priority,
-      status: t.status,
-      createdAt: t.created_at,
-    })),
+    tasks: (taskRows ?? []).map(t => {
+      let comments: AttorneyTaskComment[] = [];
+      try { comments = JSON.parse(t.comments_json || '[]') as AttorneyTaskComment[]; } catch { comments = []; }
+      return {
+        id: t.id,
+        attorneyId: t.attorney_id,
+        caseId: t.case_id,
+        title: t.title,
+        category: t.category,
+        dueAt: t.due_at,
+        priority: t.priority,
+        status: t.status,
+        assignedTo: t.assigned_to || '',
+        relatedObjectId: t.related_object_id || null,
+        comments: Array.isArray(comments) ? comments : [],
+        createdAt: t.created_at,
+      };
+    }),
     reviews: (reviewRows ?? []).map(r => ({
       id: r.id,
       caseId: r.case_id,
@@ -281,6 +384,9 @@ export async function getAttorneyPortalData(db: AttorneyPortalDb, attorneyId: st
     guidance,
     evidenceReviews: await listEvidenceReviewsForAttorney(db, attorneyId),
     evidenceAnnotations: await listEvidenceAnnotationsForAttorney(db, attorneyId),
+    criterionAssessments: await listCriterionAssessmentsForAttorney(db, attorneyId),
+    finalMerits: await listFinalMeritsForAttorney(db, attorneyId),
+    petitionDrafts: await listPetitionDraftsForAttorney(db, attorneyId),
   };
 }
 
@@ -451,15 +557,33 @@ export async function deleteEvidenceAnnotation(db: AttorneyPortalDb, attorneyId:
 export async function createAttorneyTask(
   db: AttorneyPortalDb,
   attorneyId: string,
-  input: { title?: unknown; category?: unknown; dueAt?: unknown; priority?: unknown; caseId?: unknown },
+  input: {
+    title?: unknown;
+    category?: unknown;
+    dueAt?: unknown;
+    priority?: unknown;
+    caseId?: unknown;
+    assignedTo?: unknown;
+    relatedObjectId?: unknown;
+    initialComment?: unknown;
+  },
 ) {
   const title = typeof input.title === 'string' ? input.title.trim() : '';
-  const category = typeof input.category === 'string' && ['review_evidence', 'approve_mapping', 'edit_draft', 'deadline', 'meeting'].includes(input.category)
-    ? (input.category as AttorneyTaskRecord['category'])
+  const validCategories: TaskCategory[] = [
+    'review_evidence', 'approve_mapping', 'edit_draft', 'deadline', 'meeting',
+    'profile_review', 'criterion_review', 'recommendation_review', 'final_merits', 'petition_approval',
+  ];
+  const category = typeof input.category === 'string' && validCategories.includes(input.category as TaskCategory)
+    ? (input.category as TaskCategory)
     : 'review_evidence';
   const dueAt = typeof input.dueAt === 'string' && input.dueAt.trim() ? input.dueAt.trim().slice(0, 32) : null;
-  const priority = input.priority === 'high' ? 'high' : 'normal';
+  const priority: TaskPriority = ['low', 'normal', 'high', 'urgent'].includes(String(input.priority))
+    ? (input.priority as TaskPriority) : 'normal';
   const caseId = typeof input.caseId === 'string' && input.caseId.trim() ? input.caseId.trim() : null;
+  const assignedTo = typeof input.assignedTo === 'string' ? input.assignedTo.trim().slice(0, 120) : '';
+  const relatedObjectId = typeof input.relatedObjectId === 'string' && input.relatedObjectId.trim()
+    ? input.relatedObjectId.trim().slice(0, 120) : null;
+  const initialComment = typeof input.initialComment === 'string' ? input.initialComment.trim().slice(0, 2000) : '';
 
   if (!title || title.length > 300) throw new AttorneyCaseError('Enter a task title (1–300 characters).', 422, 'invalid_task');
   if (caseId) {
@@ -469,17 +593,288 @@ export async function createAttorneyTask(
   }
 
   const now = Math.floor(Date.now() / 1000);
-  await db.prepare('INSERT INTO attorney_tasks (id, attorney_id, case_id, title, category, due_at, priority, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(`task-${crypto.randomUUID()}`, attorneyId, caseId, title, category, dueAt, priority, 'pending', now)
+  const comments: AttorneyTaskComment[] = initialComment
+    ? [{ id: `tc-${crypto.randomUUID()}`, author: assignedTo || 'Attorney', body: initialComment, createdAt: now }]
+    : [];
+
+  await db.prepare(
+    'INSERT INTO attorney_tasks (id, attorney_id, case_id, title, category, due_at, priority, status, assigned_to, related_object_id, comments_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  )
+    .bind(`task-${crypto.randomUUID()}`, attorneyId, caseId, title, category, dueAt, priority, 'pending', assignedTo, relatedObjectId, JSON.stringify(comments), now)
     .run();
 }
 
-export async function toggleAttorneyTask(db: AttorneyPortalDb, attorneyId: string, taskId: string, status: 'pending' | 'completed') {
+export async function toggleAttorneyTask(db: AttorneyPortalDb, attorneyId: string, taskId: string, status: TaskStatus) {
   if (!taskId.trim()) throw new AttorneyCaseError('Task ID is required.', 400, 'invalid_task');
+  const nextStatus: TaskStatus = ['pending', 'in_progress', 'blocked', 'completed'].includes(status) ? status : 'pending';
   const res = await db.prepare('UPDATE attorney_tasks SET status = ? WHERE id = ? AND attorney_id = ?')
-    .bind(status, taskId.trim(), attorneyId)
+    .bind(nextStatus, taskId.trim(), attorneyId)
     .run();
   if ((res.meta?.changes ?? 0) !== 1) throw new AttorneyCaseError('Task not found.', 404, 'task_not_found');
+}
+
+export async function addAttorneyTaskComment(
+  db: AttorneyPortalDb,
+  attorneyId: string,
+  authorName: string,
+  taskId: string,
+  body: string,
+) {
+  const clean = body.trim().slice(0, 2000);
+  if (!taskId.trim() || !clean) throw new AttorneyCaseError('Enter a comment.', 422, 'invalid_task');
+  const row = await db.prepare('SELECT comments_json FROM attorney_tasks WHERE id = ? AND attorney_id = ?')
+    .bind(taskId.trim(), attorneyId).first<{ comments_json: string | null }>();
+  if (!row) throw new AttorneyCaseError('Task not found.', 404, 'task_not_found');
+  let existing: AttorneyTaskComment[] = [];
+  try { existing = JSON.parse(row.comments_json || '[]') as AttorneyTaskComment[]; } catch { existing = []; }
+  if (!Array.isArray(existing)) existing = [];
+  existing.push({
+    id: `tc-${crypto.randomUUID()}`,
+    author: authorName,
+    body: clean,
+    createdAt: Math.floor(Date.now() / 1000),
+  });
+  await db.prepare('UPDATE attorney_tasks SET comments_json = ? WHERE id = ? AND attorney_id = ?')
+    .bind(JSON.stringify(existing), taskId.trim(), attorneyId).run();
+}
+
+async function listCriterionAssessmentsForAttorney(db: AttorneyPortalDb, attorneyId: string): Promise<CriterionAssessmentRecord[]> {
+  try {
+    const { results } = await db.prepare(`
+      SELECT ca.id, ca.case_id, ca.attorney_id, ca.criterion, ca.review_status, ca.assessment_notes,
+             ca.strengths, ca.weaknesses, ca.missing_evidence, ca.legal_authorities, ca.checklist_json, ca.updated_at
+      FROM criterion_assessments ca
+      JOIN case_assignments a ON a.case_id = ca.case_id AND a.attorney_id = ? AND a.status = 'active'
+    `).bind(attorneyId).all<{
+      id: string; case_id: string; attorney_id: string; criterion: string;
+      review_status: CriterionReviewStatus; assessment_notes: string; strengths: string;
+      weaknesses: string; missing_evidence: string; legal_authorities: string;
+      checklist_json: string; updated_at: number;
+    }>();
+    return (results ?? []).map(r => {
+      let checklist: string[] = [];
+      try { checklist = JSON.parse(r.checklist_json) as string[]; } catch { checklist = []; }
+      return {
+        id: r.id,
+        caseId: r.case_id,
+        attorneyId: r.attorney_id,
+        criterion: r.criterion,
+        reviewStatus: r.review_status,
+        assessmentNotes: r.assessment_notes,
+        strengths: r.strengths,
+        weaknesses: r.weaknesses,
+        missingEvidence: r.missing_evidence,
+        legalAuthorities: r.legal_authorities,
+        checklist: Array.isArray(checklist) ? checklist : [],
+        updatedAt: r.updated_at,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCriterionAssessment(
+  db: AttorneyPortalDb,
+  attorneyId: string,
+  input: {
+    caseId?: unknown;
+    criterion?: unknown;
+    reviewStatus?: unknown;
+    assessmentNotes?: unknown;
+    strengths?: unknown;
+    weaknesses?: unknown;
+    missingEvidence?: unknown;
+    legalAuthorities?: unknown;
+    checklist?: unknown;
+  },
+) {
+  const caseId = typeof input.caseId === 'string' ? input.caseId.trim() : '';
+  const criterion = typeof input.criterion === 'string' ? input.criterion.trim() : '';
+  if (!caseId || !criterion) throw new AttorneyCaseError('caseId and criterion are required.', 400, 'invalid_criterion');
+  const assigned = await db.prepare('SELECT id FROM case_assignments WHERE attorney_id = ? AND case_id = ? AND status = ?')
+    .bind(attorneyId, caseId, 'active').first<{ id: string }>();
+  if (!assigned) throw new AttorneyCaseError('This case is not assigned to you.', 403, 'assignment_required');
+
+  const reviewStatus: CriterionReviewStatus = ['not_reviewed', 'under_review', 'satisfied', 'needs_clarification', 'not_met']
+    .includes(String(input.reviewStatus))
+    ? (input.reviewStatus as CriterionReviewStatus) : 'under_review';
+  const assessmentNotes = typeof input.assessmentNotes === 'string' ? input.assessmentNotes.slice(0, 8000) : '';
+  const strengths = typeof input.strengths === 'string' ? input.strengths.slice(0, 4000) : '';
+  const weaknesses = typeof input.weaknesses === 'string' ? input.weaknesses.slice(0, 4000) : '';
+  const missingEvidence = typeof input.missingEvidence === 'string' ? input.missingEvidence.slice(0, 4000) : '';
+  const legalAuthorities = typeof input.legalAuthorities === 'string' ? input.legalAuthorities.slice(0, 4000) : '';
+  const checklist = Array.isArray(input.checklist)
+    ? input.checklist.filter((x): x is string => typeof x === 'string').slice(0, 30) : [];
+  const now = Math.floor(Date.now() / 1000);
+
+  await db.prepare(`
+    INSERT INTO criterion_assessments (
+      id, case_id, attorney_id, criterion, review_status, assessment_notes, strengths, weaknesses, missing_evidence, legal_authorities, checklist_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(case_id, criterion) DO UPDATE SET
+      attorney_id = excluded.attorney_id,
+      review_status = excluded.review_status,
+      assessment_notes = excluded.assessment_notes,
+      strengths = excluded.strengths,
+      weaknesses = excluded.weaknesses,
+      missing_evidence = excluded.missing_evidence,
+      legal_authorities = excluded.legal_authorities,
+      checklist_json = excluded.checklist_json,
+      updated_at = excluded.updated_at
+  `).bind(
+    `ca-${crypto.randomUUID()}`, caseId, attorneyId, criterion, reviewStatus, assessmentNotes,
+    strengths, weaknesses, missingEvidence, legalAuthorities, JSON.stringify(checklist), now,
+  ).run();
+}
+
+async function listFinalMeritsForAttorney(db: AttorneyPortalDb, attorneyId: string): Promise<FinalMeritsRecord[]> {
+  try {
+    const { results } = await db.prepare(`
+      SELECT fm.id, fm.case_id, fm.attorney_id, fm.determination_status, fm.sustained_acclaim,
+             fm.overall_impact, fm.totality_assessment, fm.top_of_field_conclusion, fm.updated_at
+      FROM final_merits_assessments fm
+      JOIN case_assignments a ON a.case_id = fm.case_id AND a.attorney_id = ? AND a.status = 'active'
+    `).bind(attorneyId).all<{
+      id: string; case_id: string; attorney_id: string; determination_status: FinalMeritsStatus;
+      sustained_acclaim: string; overall_impact: string; totality_assessment: string;
+      top_of_field_conclusion: string; updated_at: number;
+    }>();
+    return (results ?? []).map(r => ({
+      id: r.id,
+      caseId: r.case_id,
+      attorneyId: r.attorney_id,
+      determinationStatus: r.determination_status,
+      sustainedAcclaim: r.sustained_acclaim,
+      overallImpact: r.overall_impact,
+      totalityAssessment: r.totality_assessment,
+      topOfFieldConclusion: r.top_of_field_conclusion,
+      updatedAt: r.updated_at,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveFinalMeritsAssessment(
+  db: AttorneyPortalDb,
+  attorneyId: string,
+  input: {
+    caseId?: unknown;
+    determinationStatus?: unknown;
+    sustainedAcclaim?: unknown;
+    overallImpact?: unknown;
+    totalityAssessment?: unknown;
+    topOfFieldConclusion?: unknown;
+  },
+) {
+  const caseId = typeof input.caseId === 'string' ? input.caseId.trim() : '';
+  if (!caseId) throw new AttorneyCaseError('caseId is required.', 400, 'invalid_fmd');
+  const assigned = await db.prepare('SELECT id FROM case_assignments WHERE attorney_id = ? AND case_id = ? AND status = ?')
+    .bind(attorneyId, caseId, 'active').first<{ id: string }>();
+  if (!assigned) throw new AttorneyCaseError('This case is not assigned to you.', 403, 'assignment_required');
+
+  const determinationStatus: FinalMeritsStatus = ['pending', 'ready', 'recommended', 'insufficient']
+    .includes(String(input.determinationStatus))
+    ? (input.determinationStatus as FinalMeritsStatus) : 'pending';
+  const sustainedAcclaim = typeof input.sustainedAcclaim === 'string' ? input.sustainedAcclaim.slice(0, 8000) : '';
+  const overallImpact = typeof input.overallImpact === 'string' ? input.overallImpact.slice(0, 8000) : '';
+  const totalityAssessment = typeof input.totalityAssessment === 'string' ? input.totalityAssessment.slice(0, 8000) : '';
+  const topOfFieldConclusion = typeof input.topOfFieldConclusion === 'string' ? input.topOfFieldConclusion.slice(0, 8000) : '';
+  const now = Math.floor(Date.now() / 1000);
+
+  await db.prepare(`
+    INSERT INTO final_merits_assessments (
+      id, case_id, attorney_id, determination_status, sustained_acclaim, overall_impact, totality_assessment, top_of_field_conclusion, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(case_id) DO UPDATE SET
+      attorney_id = excluded.attorney_id,
+      determination_status = excluded.determination_status,
+      sustained_acclaim = excluded.sustained_acclaim,
+      overall_impact = excluded.overall_impact,
+      totality_assessment = excluded.totality_assessment,
+      top_of_field_conclusion = excluded.top_of_field_conclusion,
+      updated_at = excluded.updated_at
+  `).bind(
+    `fm-${crypto.randomUUID()}`, caseId, attorneyId, determinationStatus,
+    sustainedAcclaim, overallImpact, totalityAssessment, topOfFieldConclusion, now,
+  ).run();
+}
+
+async function listPetitionDraftsForAttorney(db: AttorneyPortalDb, attorneyId: string): Promise<PetitionDraftRecord[]> {
+  try {
+    const { results } = await db.prepare(`
+      SELECT pd.id, pd.case_id, pd.attorney_id, pd.doc_kind, pd.title, pd.version,
+             pd.approval_status, pd.sections_json, pd.metadata_json, pd.created_at
+      FROM petition_drafts pd
+      JOIN case_assignments a ON a.case_id = pd.case_id AND a.attorney_id = ? AND a.status = 'active'
+      ORDER BY pd.version DESC, pd.created_at DESC
+      LIMIT 150
+    `).bind(attorneyId).all<{
+      id: string; case_id: string; attorney_id: string; doc_kind: 'petition' | 'recommendation';
+      title: string; version: number; approval_status: 'draft' | 'under_review' | 'approved';
+      sections_json: string; metadata_json: string; created_at: number;
+    }>();
+    return (results ?? []).map(r => {
+      let sections: PetitionSectionRecord[] = [];
+      let metadata: Record<string, string> = {};
+      try { sections = JSON.parse(r.sections_json) as PetitionSectionRecord[]; } catch { sections = []; }
+      try { metadata = JSON.parse(r.metadata_json) as Record<string, string>; } catch { metadata = {}; }
+      return {
+        id: r.id,
+        caseId: r.case_id,
+        attorneyId: r.attorney_id,
+        docKind: r.doc_kind,
+        title: r.title,
+        version: r.version,
+        approvalStatus: r.approval_status,
+        sections: Array.isArray(sections) ? sections : [],
+        metadata: metadata && typeof metadata === 'object' ? metadata : {},
+        createdAt: r.created_at,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function savePetitionDraft(
+  db: AttorneyPortalDb,
+  attorneyId: string,
+  input: {
+    caseId?: unknown;
+    docKind?: unknown;
+    title?: unknown;
+    approvalStatus?: unknown;
+    sections?: unknown;
+    metadata?: unknown;
+  },
+) {
+  const caseId = typeof input.caseId === 'string' ? input.caseId.trim() : '';
+  if (!caseId) throw new AttorneyCaseError('caseId is required.', 400, 'invalid_draft');
+  const assigned = await db.prepare('SELECT id FROM case_assignments WHERE attorney_id = ? AND case_id = ? AND status = ?')
+    .bind(attorneyId, caseId, 'active').first<{ id: string }>();
+  if (!assigned) throw new AttorneyCaseError('This case is not assigned to you.', 403, 'assignment_required');
+
+  const docKind = input.docKind === 'recommendation' ? 'recommendation' : 'petition';
+  const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 200) : 'EB-1A Petition Draft';
+  const approvalStatus = ['draft', 'under_review', 'approved'].includes(String(input.approvalStatus))
+    ? (input.approvalStatus as 'draft' | 'under_review' | 'approved') : 'draft';
+  const sections = Array.isArray(input.sections) ? input.sections.slice(0, 30) : [];
+  const metadata = input.metadata && typeof input.metadata === 'object' ? input.metadata : {};
+
+  const latest = await db.prepare('SELECT MAX(version) AS max_ver FROM petition_drafts WHERE case_id = ? AND doc_kind = ? AND title = ?')
+    .bind(caseId, docKind, title).first<{ max_ver: number | null }>();
+  const nextVersion = (latest?.max_ver ?? 0) + 1;
+  const now = Math.floor(Date.now() / 1000);
+
+  await db.prepare(`
+    INSERT INTO petition_drafts (id, case_id, attorney_id, doc_kind, title, version, approval_status, sections_json, metadata_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(
+    `pd-${crypto.randomUUID()}`, caseId, attorneyId, docKind, title, nextVersion,
+    approvalStatus, JSON.stringify(sections), JSON.stringify(metadata), now,
+  ).run();
 }
 
 export async function sendAttorneyClientMessage(

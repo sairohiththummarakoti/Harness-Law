@@ -12,13 +12,20 @@ import type { AttorneyAccess } from "@/lib/attorney/access";
 import type {
   AttorneyTaskRecord,
   ClientMessageRecord,
+  CriterionAssessmentRecord,
   EvidenceAnnotationRecord,
   EvidenceReviewRecord,
+  FinalMeritsRecord,
   LegalGuidanceSnapshot,
+  PetitionDraftRecord,
   PortalCaseItem,
+  TaskPriority,
+  TaskStatus,
 } from "@/lib/attorney/portal";
 import type { AttorneyReviewRecord } from "@/lib/attorney/cases";
 import EvidenceReviewSystem from "./evidence-review";
+import LegalReviewModule from "./legal-review";
+import PetitionEditor from "./petition-editor";
 import styles from "./attorney.module.css";
 
 type NavId =
@@ -53,6 +60,9 @@ type PortalPayload = {
   guidance: LegalGuidanceSnapshot[];
   evidenceReviews: EvidenceReviewRecord[];
   evidenceAnnotations: EvidenceAnnotationRecord[];
+  criterionAssessments: CriterionAssessmentRecord[];
+  finalMerits: FinalMeritsRecord[];
+  petitionDrafts: PetitionDraftRecord[];
 };
 
 const NAV_ITEMS: { id: NavId; label: string; icon: typeof LayoutDashboard }[] = [
@@ -150,7 +160,12 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const [taskTitle, setTaskTitle] = useState("");
   const [taskCategory, setTaskCategory] = useState<AttorneyTaskRecord["category"]>("review_evidence");
   const [taskDue, setTaskDue] = useState("");
-  const [taskPriority, setTaskPriority] = useState<"normal" | "high">("normal");
+  const [taskPriority, setTaskPriority] = useState<TaskPriority>("normal");
+  const [taskAssignedTo, setTaskAssignedTo] = useState(attorney.name);
+  const [taskRelatedObjectId, setTaskRelatedObjectId] = useState("");
+  const [taskInitialComment, setTaskInitialComment] = useState("");
+  const [taskCommentDrafts, setTaskCommentDrafts] = useState<Record<string, string>>({});
+  const [taskFilterStatus, setTaskFilterStatus] = useState<"all" | TaskStatus>("all");
   const [msgText, setMsgText] = useState("");
   const [claimNotes, setClaimNotes] = useState<Record<string, string>>({});
   const [aiPrompt, setAiPrompt] = useState("");
@@ -307,7 +322,13 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const guidance = data?.guidance ?? [];
   const evidenceReviews = data?.evidenceReviews ?? [];
   const evidenceAnnotations = data?.evidenceAnnotations ?? [];
+  const criterionAssessments = data?.criterionAssessments ?? [];
+  const finalMeritsList = data?.finalMerits ?? [];
+  const petitionDrafts = data?.petitionDrafts ?? [];
   const selectedCase = cases.find(c => c.caseId === selectedCaseId) ?? cases[0] ?? null;
+  const selectedFinalMerits = selectedCase
+    ? finalMeritsList.find(f => f.caseId === selectedCase.caseId) ?? null
+    : null;
 
   const activeCount = cases.filter(c => c.stage === "active").length;
   const pendingCount = cases.filter(c => c.stage === "pending").length;
@@ -389,9 +410,14 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       dueAt: taskDue,
       priority: taskPriority,
       caseId: selectedCase?.caseId || null,
+      assignedTo: taskAssignedTo || attorney.name,
+      relatedObjectId: taskRelatedObjectId || null,
+      initialComment: taskInitialComment,
     }, "Task added.");
     setTaskTitle("");
     setTaskDue("");
+    setTaskRelatedObjectId("");
+    setTaskInitialComment("");
   }
 
   function sendMessageSubmit(e: FormEvent) {
@@ -686,71 +712,61 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 )}
 
                 {caseSubView === "criteria" && (
-                  <div className={styles.card}>
-                    <div className={styles.cardHead}><h2>EB-1A Criteria ({selectedCase.criteriaCount})</h2></div>
-                    <div className={styles.cardBody}>
-                      {selectedCase.state.criteria.map(cid => {
-                        const info = CRITERIA.find(c => c.id === cid);
-                        return (
-                          <div key={cid} className={styles.listRow}>
-                            <div><strong>{cid} · {info?.title || cid}</strong><small>{info?.description}</small></div>
-                            <span className={styles.pillCyan}>Selected</span>
-                          </div>
-                        );
-                      })}
-                      {!selectedCase.state.criteria.length && <small style={{ color: "var(--at-muted)" }}>No EB-1A criteria selected yet.</small>}
-                    </div>
-                  </div>
+                  <LegalReviewModule
+                    mode="stage1"
+                    selectedCase={selectedCase}
+                    assessments={criterionAssessments}
+                    finalMerits={selectedFinalMerits}
+                    evidenceReviews={evidenceReviews}
+                    busy={busy}
+                    onSaveCriterion={payload => portalAction(payload, "Criterion legal assessment saved.")}
+                    onSaveFinalMerits={payload => portalAction(payload, "Final Merits Determination saved.")}
+                    onRequestDocs={msg => portalAction({ action: "send_message", caseId: selectedCase.caseId, body: msg }, "Document request sent to applicant.")}
+                    onOpenEvidenceDoc={docId => openCaseWorkspace(selectedCase.caseId, "evidence-review", docId)}
+                    onSwitchStage={stage => selectCaseSubView(stage === "stage1" ? "criteria" : "final-merits")}
+                  />
                 )}
 
                 {caseSubView === "final-merits" && (
-                  <div className={styles.card}>
-                    <div className={styles.cardHead}><h2>Final Merits Review</h2></div>
-                    <div className={styles.cardBody}>
-                      <div className={styles.listRow}><div><strong>Criteria Satisfied / Selected</strong><small>{selectedCase.criteriaCount} selected (USCIS requires at least 3 regulatory criteria + Kazarian final merits)</small></div></div>
-                      <div className={styles.listRow}><div><strong>Attorney-Reviewed Claims</strong><small>{selectedCase.reviewedClaimsCount} reviewed · {selectedCase.pendingClaimsCount} pending</small></div></div>
-                      <div className={styles.listRow}><div><strong>Unresolved Factual Issues</strong><small>{selectedCase.unresolvedFactsCount} open</small></div></div>
-                    </div>
-                  </div>
+                  <LegalReviewModule
+                    mode="stage2"
+                    selectedCase={selectedCase}
+                    assessments={criterionAssessments}
+                    finalMerits={selectedFinalMerits}
+                    evidenceReviews={evidenceReviews}
+                    busy={busy}
+                    onSaveCriterion={payload => portalAction(payload, "Criterion legal assessment saved.")}
+                    onSaveFinalMerits={payload => portalAction(payload, "Final Merits Determination saved.")}
+                    onRequestDocs={msg => portalAction({ action: "send_message", caseId: selectedCase.caseId, body: msg }, "Document request sent to applicant.")}
+                    onOpenEvidenceDoc={docId => openCaseWorkspace(selectedCase.caseId, "evidence-review", docId)}
+                    onSwitchStage={stage => selectCaseSubView(stage === "stage1" ? "criteria" : "final-merits")}
+                  />
                 )}
 
                 {caseSubView === "petition-draft" && (
-                  <div className={styles.card}>
-                    <div className={styles.cardHead}><h2>Petition Draft</h2></div>
-                    <div className={styles.cardBody}>
-                      {[
-                        ...Object.entries(selectedCase.state.runs || {}).flatMap(([cid, run]) =>
-                          (run.result?.claims || []).map(claim => ({ cid, claim })),
-                        ),
-                        ...(selectedCase.state.composition?.claims || []).map(claim => ({ cid: "Final Composition", claim })),
-                      ].map(({ cid, claim }) => (
-                        <div key={claim.id} className={styles.claimCard}>
-                          <div className={styles.row} style={{ justifyContent: "space-between" }}>
-                            <strong>{cid} · Revision {claim.revision}</strong>
-                            <span className={claim.reviewStatus === "attorney_reviewed" ? styles.pillGreen : styles.pillAmber}>{claim.reviewStatus}</span>
-                          </div>
-                          <p className={styles.claimText}>{claim.text}</p>
-                          <div className={styles.row}>
-                            <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => void reviewClaim(selectedCase.caseId, claim.id, true)}><CheckCircle2 size={14} /> Approve &amp; Lock</button>
-                            <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => void reviewClaim(selectedCase.caseId, claim.id, false)}>Request Revision</button>
-                          </div>
-                        </div>
-                      ))}
-                      {Object.values(selectedCase.state.runs || {}).every(r => !r.result?.claims?.length) && !selectedCase.state.composition?.claims?.length && (
-                        <small style={{ color: "var(--at-muted)" }}>No drafted sections or claims yet.</small>
-                      )}
-                    </div>
-                  </div>
+                  <PetitionEditor
+                    docKind="petition"
+                    selectedCase={selectedCase}
+                    drafts={petitionDrafts}
+                    assessments={criterionAssessments}
+                    finalMerits={selectedFinalMerits}
+                    busy={busy}
+                    onSaveDraft={payload => portalAction(payload, "Petition draft version saved.")}
+                    onOpenEvidenceDoc={docId => openCaseWorkspace(selectedCase.caseId, "evidence-review", docId)}
+                  />
                 )}
 
                 {caseSubView === "recommendations" && (
-                  <div className={styles.card}>
-                    <div className={styles.cardHead}><h2>Recommendations</h2></div>
-                    <div className={styles.cardBody}>
-                      <button type="button" className={styles.btnPrimary} onClick={() => runAssistantAnalysis("Generate case recommendations")}>Generate Grounded Recommendations</button>
-                      {aiOutput && <pre style={{ background: "#05070e", color: "#e2e8f0", padding: 14, borderRadius: 3, whiteSpace: "pre-wrap", fontSize: 13, margin: 0 }}>{aiOutput}</pre>}
-                    </div>
-                  </div>
+                  <PetitionEditor
+                    docKind="recommendation"
+                    selectedCase={selectedCase}
+                    drafts={petitionDrafts}
+                    assessments={criterionAssessments}
+                    finalMerits={selectedFinalMerits}
+                    busy={busy}
+                    onSaveDraft={payload => portalAction(payload, "Recommendation letter version saved.")}
+                    onOpenEvidenceDoc={docId => openCaseWorkspace(selectedCase.caseId, "evidence-review", docId)}
+                  />
                 )}
 
                 {caseSubView === "chat" && (
@@ -854,39 +870,20 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
           )}
 
           {!loading && nav === "drafts" && (
-            <div className={styles.card}>
-              <div className={styles.cardHead}><h2>Petition Drafts {selectedCase ? `· ${selectedCase.applicantName}` : ""}</h2></div>
-              <div className={styles.cardBody}>
-                {selectedCase ? (
-                  <>
-                    {[
-                      ...Object.entries(selectedCase.state.runs || {}).flatMap(([cid, run]) =>
-                        (run.result?.claims || []).map(claim => ({ cid, claim })),
-                      ),
-                      ...(selectedCase.state.composition?.claims || []).map(claim => ({ cid: "Final Composition", claim })),
-                    ].map(({ cid, claim }) => (
-                      <div key={claim.id} className={styles.claimCard}>
-                        <div className={styles.row} style={{ justifyContent: "space-between" }}>
-                          <strong>{cid} · Revision {claim.revision}</strong>
-                          <div className={styles.row}>
-                            <span className={`${styles.pill} ${claim.reviewStatus === "attorney_reviewed" ? styles.pillGreen : styles.pillAmber}`}>{claim.reviewStatus}</span>
-                            {claim.locked && <span className={styles.pillCyan}>Locked</span>}
-                          </div>
-                        </div>
-                        <p className={styles.claimText}>{claim.text}</p>
-                        <div className={styles.row}>
-                          <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => void reviewClaim(selectedCase.caseId, claim.id, true)}><CheckCircle2 size={14} /> Approve &amp; Lock</button>
-                          <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => void reviewClaim(selectedCase.caseId, claim.id, false)}>Request Revision</button>
-                        </div>
-                      </div>
-                    ))}
-                    {Object.values(selectedCase.state.runs || {}).every(r => !r.result?.claims?.length) && !selectedCase.state.composition?.claims?.length && (
-                      <small style={{ color: "var(--at-muted)" }}>No drafted criterion sections or claims in this case yet.</small>
-                    )}
-                  </>
-                ) : <small>Select an assigned case to review drafts.</small>}
-              </div>
-            </div>
+            selectedCase ? (
+              <PetitionEditor
+                docKind="petition"
+                selectedCase={selectedCase}
+                drafts={petitionDrafts}
+                assessments={criterionAssessments}
+                finalMerits={selectedFinalMerits}
+                busy={busy}
+                onSaveDraft={payload => portalAction(payload, "Petition draft version saved.")}
+                onOpenEvidenceDoc={docId => openCaseWorkspace(selectedCase.caseId, "evidence-review", docId)}
+              />
+            ) : (
+              <div className={styles.card}><div className={styles.cardBody}><small>Select an assigned case to draft a petition.</small></div></div>
+            )
           )}
 
           {!loading && nav === "research" && (
@@ -970,46 +967,157 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
           {!loading && nav === "tasks" && (
             <div className={styles.dashGrid}>
               <section className={`${styles.card} ${styles.span4}`}>
-                <div className={styles.cardHead}><h2>Add Task or Deadline</h2></div>
+                <div className={styles.cardHead}><h2>Add Attorney Workflow Task</h2></div>
                 <div className={styles.cardBody}>
                   <form onSubmit={addTaskSubmit} style={{ display: "grid", gap: 10 }}>
-                    <input className={styles.input} required value={taskTitle} onChange={e => setTaskTitle(e.target.value)} placeholder="e.g. Review C05 recommendation letters" />
-                    <select className={styles.select} value={taskCategory} onChange={e => setTaskCategory(e.target.value as AttorneyTaskRecord["category"])}>
-                      <option value="review_evidence">Review evidence</option>
-                      <option value="approve_mapping">Approve mappings</option>
-                      <option value="edit_draft">Edit draft</option>
-                      <option value="deadline">Deadline</option>
-                      <option value="meeting">Client meeting</option>
-                    </select>
-                    <input type="date" className={styles.input} value={taskDue} onChange={e => setTaskDue(e.target.value)} />
-                    <select className={styles.select} value={taskPriority} onChange={e => setTaskPriority(e.target.value as "normal" | "high")}>
-                      <option value="normal">Normal priority</option>
-                      <option value="high">High priority / Urgent</option>
-                    </select>
-                    <button type="submit" className={styles.btnPrimary} disabled={busy}>Add task</button>
+                    <div>
+                      <label className={styles.fieldLabel}>Task Title</label>
+                      <input className={styles.input} required value={taskTitle} onChange={e => setTaskTitle(e.target.value)} placeholder="e.g. Verify Criterion 5 impact evidence" />
+                    </div>
+                    <div>
+                      <label className={styles.fieldLabel}>Workflow Category</label>
+                      <select className={styles.select} value={taskCategory} onChange={e => setTaskCategory(e.target.value as AttorneyTaskRecord["category"])}>
+                        <option value="profile_review">Review applicant profile</option>
+                        <option value="criterion_review">Verify criterion evidence</option>
+                        <option value="review_evidence">Request / review evidence</option>
+                        <option value="recommendation_review">Review recommendation letter</option>
+                        <option value="final_merits">Complete Final Merits assessment</option>
+                        <option value="petition_approval">Approve petition draft</option>
+                        <option value="approve_mapping">Approve mappings</option>
+                        <option value="edit_draft">Edit draft</option>
+                        <option value="deadline">Filing / RFE deadline</option>
+                        <option value="meeting">Client meeting</option>
+                      </select>
+                    </div>
+                    <div className={styles.twoCol}>
+                      <div>
+                        <label className={styles.fieldLabel}>Priority</label>
+                        <select className={styles.select} value={taskPriority} onChange={e => setTaskPriority(e.target.value as TaskPriority)}>
+                          <option value="low">Low</option>
+                          <option value="normal">Normal</option>
+                          <option value="high">High</option>
+                          <option value="urgent">Urgent</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className={styles.fieldLabel}>Due Date</label>
+                        <input type="date" className={styles.input} value={taskDue} onChange={e => setTaskDue(e.target.value)} />
+                      </div>
+                    </div>
+                    <div>
+                      <label className={styles.fieldLabel}>Assigned Person</label>
+                      <input className={styles.input} value={taskAssignedTo} onChange={e => setTaskAssignedTo(e.target.value)} placeholder={attorney.name} />
+                    </div>
+                    {selectedCase && (
+                      <div>
+                        <label className={styles.fieldLabel}>Related Evidence (Optional)</label>
+                        <select className={styles.select} value={taskRelatedObjectId} onChange={e => setTaskRelatedObjectId(e.target.value)}>
+                          <option value="">None (Case-level task)</option>
+                          {selectedCase.state.documents.map(d => (
+                            <option key={d.id} value={d.objectId || d.id}>Exhibit {d.exhibit} · {d.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div>
+                      <label className={styles.fieldLabel}>Initial Comment</label>
+                      <textarea className={styles.textarea} rows={2} value={taskInitialComment} onChange={e => setTaskInitialComment(e.target.value)} placeholder="Notes or instructions..." />
+                    </div>
+                    <button type="submit" className={styles.btnPrimary} disabled={busy}>Create Task</button>
                   </form>
                 </div>
               </section>
+
               <section className={`${styles.card} ${styles.span8}`}>
-                <div className={styles.cardHead}><h2>All Deadlines &amp; Tasks ({tasks.length})</h2></div>
-                <div className={styles.cardBody}>
-                  {tasks.map(t => (
-                    <div key={t.id} className={styles.listRow}>
-                      <div>
-                        <strong style={{ textDecoration: t.status === "completed" ? "line-through" : undefined }}>{t.title}</strong>
-                        <small>{t.category.replace("_", " ")} · {t.priority} priority {t.dueAt ? `· Due ${t.dueAt}` : ""}</small>
-                      </div>
-                      <button
-                        type="button"
-                        className={t.status === "completed" ? styles.btnSecondary : styles.btnPrimary}
-                        disabled={busy}
-                        onClick={() => void portalAction({ action: "toggle_task", taskId: t.id, status: t.status === "completed" ? "pending" : "completed" }, "Task updated.")}
-                      >
-                        {t.status === "completed" ? "Reopen" : "Complete"}
-                      </button>
-                    </div>
-                  ))}
-                  {!tasks.length && <small style={{ color: "var(--at-muted)" }}>No tasks yet.</small>}
+                <div className={styles.cardHead}>
+                  <h2>Attorney Task Queue ({tasks.length})</h2>
+                  <select className={styles.select} style={{ width: "auto" }} value={taskFilterStatus} onChange={e => setTaskFilterStatus(e.target.value as "all" | TaskStatus)}>
+                    <option value="all">All Statuses</option>
+                    <option value="pending">Pending</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="blocked">Blocked</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                </div>
+                <div className={styles.cardBody} style={{ display: "grid", gap: 10 }}>
+                  {tasks
+                    .filter(t => taskFilterStatus === "all" || t.status === taskFilterStatus)
+                    .map(t => {
+                      const relCase = t.caseId ? cases.find(c => c.caseId === t.caseId) : null;
+                      const relDoc = relCase && t.relatedObjectId
+                        ? relCase.state.documents.find(d => (d.objectId || d.id) === t.relatedObjectId)
+                        : null;
+                      return (
+                        <div key={t.id} className={styles.claimCard} style={{ gap: 8 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+                            <div>
+                              <strong style={{ textDecoration: t.status === "completed" ? "line-through" : undefined }}>{t.title}</strong>
+                              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                                <span className={t.priority === "urgent" || t.priority === "high" ? styles.pillRed : styles.pillCyan}>{t.priority}</span>
+                                <span className={styles.pillSlate}>{t.category.replace(/_/g, " ")}</span>
+                                {t.assignedTo && <span className={styles.pillSlate}>Assignee: {t.assignedTo}</span>}
+                                {t.dueAt && <span className={styles.pillAmber}>Due {t.dueAt}</span>}
+                                {relCase && (
+                                  <button type="button" className={styles.pillCyan} style={{ cursor: "pointer" }} onClick={() => openCaseWorkspace(relCase.caseId, "overview")}>
+                                    Case: {relCase.applicantName}
+                                  </button>
+                                )}
+                                {relCase && relDoc && (
+                                  <button type="button" className={styles.pillGreen} style={{ cursor: "pointer" }} onClick={() => openCaseWorkspace(relCase.caseId, "evidence-review", relDoc.objectId || relDoc.id)}>
+                                    Exhibit {relDoc.exhibit}: {relDoc.name}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <select
+                              className={styles.select}
+                              style={{ width: "auto" }}
+                              value={t.status}
+                              disabled={busy}
+                              onChange={e => void portalAction({ action: "toggle_task", taskId: t.id, status: e.target.value }, "Task status updated.")}
+                              aria-label="Task status"
+                            >
+                              <option value="pending">Pending</option>
+                              <option value="in_progress">In Progress</option>
+                              <option value="blocked">Blocked</option>
+                              <option value="completed">Completed</option>
+                            </select>
+                          </div>
+
+                          {/* Task Comments */}
+                          {t.comments.length > 0 && (
+                            <div style={{ display: "grid", gap: 4, paddingLeft: 10, borderLeft: "2px solid var(--border)" }}>
+                              {t.comments.map(c => (
+                                <div key={c.id} style={{ fontSize: 12 }}>
+                                  <strong>{c.author}:</strong> {c.body} <span style={{ color: "var(--muted)" }}>({new Date(c.createdAt * 1000).toLocaleDateString()})</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <input
+                              className={styles.input}
+                              placeholder="Add task comment..."
+                              value={taskCommentDrafts[t.id] ?? ""}
+                              onChange={e => setTaskCommentDrafts(prev => ({ ...prev, [t.id]: e.target.value }))}
+                            />
+                            <button
+                              type="button"
+                              className={styles.btnSecondary}
+                              disabled={busy || !(taskCommentDrafts[t.id] || "").trim()}
+                              onClick={() => {
+                                const text = (taskCommentDrafts[t.id] || "").trim();
+                                setTaskCommentDrafts(prev => ({ ...prev, [t.id]: "" }));
+                                void portalAction({ action: "add_task_comment", taskId: t.id, body: text }, "Comment added.");
+                              }}
+                            >
+                              Comment
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  {!tasks.length && <small style={{ color: "var(--muted)" }}>No tasks yet.</small>}
                 </div>
               </section>
             </div>

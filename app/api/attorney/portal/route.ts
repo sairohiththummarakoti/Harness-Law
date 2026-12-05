@@ -3,13 +3,18 @@ import { getAppUser } from '@/app/auth';
 import { getAttorneyAccess } from '@/lib/attorney/access';
 import { AttorneyCaseError } from '@/lib/attorney/cases';
 import {
+  addAttorneyTaskComment,
   addEvidenceAnnotation,
   createAttorneyTask,
   deleteEvidenceAnnotation,
   getAttorneyPortalData,
+  saveCriterionAssessment,
   saveEvidenceReview,
+  saveFinalMeritsAssessment,
+  savePetitionDraft,
   sendAttorneyClientMessage,
   toggleAttorneyTask,
+  type TaskStatus,
 } from '@/lib/attorney/portal';
 import { authJson, isSameOrigin } from '@/lib/auth/runtime';
 import { matchesExpectedAccount } from '@/lib/account-context';
@@ -48,9 +53,30 @@ export async function POST(request: Request) {
     }
     if (body.action === 'toggle_task') {
       const taskId = typeof body.taskId === 'string' ? body.taskId : '';
-      const status = body.status === 'completed' ? 'completed' : 'pending';
+      const rawStatus = String(body.status || 'pending');
+      const status: TaskStatus = ['pending', 'in_progress', 'blocked', 'completed'].includes(rawStatus)
+        ? (rawStatus as TaskStatus)
+        : 'pending';
       await toggleAttorneyTask(guard.db, guard.access.attorneyId, taskId, status);
       return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId));
+    }
+    if (body.action === 'add_task_comment') {
+      const taskId = typeof body.taskId === 'string' ? body.taskId : '';
+      const text = typeof body.body === 'string' ? body.body : '';
+      await addAttorneyTaskComment(guard.db, guard.access.attorneyId, guard.access.name, taskId, text);
+      return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId), 201);
+    }
+    if (body.action === 'save_criterion_assessment') {
+      await saveCriterionAssessment(guard.db, guard.access.attorneyId, body);
+      return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId));
+    }
+    if (body.action === 'save_final_merits') {
+      await saveFinalMeritsAssessment(guard.db, guard.access.attorneyId, body);
+      return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId));
+    }
+    if (body.action === 'save_petition_draft') {
+      await savePetitionDraft(guard.db, guard.access.attorneyId, body);
+      return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId), 201);
     }
     if (body.action === 'send_message') {
       const caseId = typeof body.caseId === 'string' ? body.caseId : '';
