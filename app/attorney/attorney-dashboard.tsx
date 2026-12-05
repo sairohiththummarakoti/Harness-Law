@@ -551,7 +551,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 <section className={`${styles.card} ${styles.span6}`}>
                   <div className={styles.cardHead}>
                     <h2><AlertTriangle size={16} /> Urgent actions</h2>
-                    <span className={styles.pillRed}>{urgentItems.length + pendingTasks.filter(t => t.priority === "high").length}</span>
+                    <span className={styles.plainCount}>{urgentItems.length + pendingTasks.filter(t => t.priority === "high").length}</span>
                   </div>
                   <div className={styles.cardBody}>
                     {urgentItems.slice(0, 4).map((item, idx) => (
@@ -627,9 +627,9 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                     <h2><Scale size={16} /> Workload</h2>
                   </div>
                   <div className={styles.cardBody}>
-                    <div className={styles.listRow}><strong>Assigned active cases</strong><span className={styles.pill}>{cases.length}</span></div>
-                    <div className={styles.listRow}><strong>Pending tasks &amp; deadlines</strong><span className={styles.pillAmber}>{pendingTasks.length}</span></div>
-                    <div className={styles.listRow}><strong>Claims awaiting attorney review</strong><span className={styles.pillCyan}>{reviewQueueClaims.length}</span></div>
+                    <div className={styles.listRow}><strong>Assigned active cases</strong><span className={styles.plainCount}>{cases.length}</span></div>
+                    <div className={styles.listRow}><strong>Pending tasks &amp; deadlines</strong><span className={styles.plainCount}>{pendingTasks.length}</span></div>
+                    <div className={styles.listRow}><strong>Claims awaiting attorney review</strong><span className={styles.plainCount}>{reviewQueueClaims.length}</span></div>
                   </div>
                 </section>
               </div>

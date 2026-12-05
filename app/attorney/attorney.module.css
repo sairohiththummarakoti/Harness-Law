@@ -106,12 +106,9 @@
 .navCount {
   font-family: var(--font-mono), monospace;
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  padding: 1px 6px;
-  border-radius: var(--at-radius);
-  background: rgba(255, 255, 255, 0.1);
-  color: #e2e8f0;
+  color: var(--at-sidebar-text);
 }
 .sidebarFoot {
   padding: 12px 14px 16px;
@@ -245,6 +242,13 @@
 .table td { padding: 10px 12px; border-bottom: 1px solid var(--at-border); vertical-align: middle; }
 .table tr:last-child td { border-bottom: 0; }
 
+.plainCount {
+  font-family: var(--font-mono), monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--at-text);
+}
 .pill {
   display: inline-flex;
   align-items: center;
