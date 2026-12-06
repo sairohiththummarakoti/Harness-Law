@@ -348,7 +348,16 @@ export default function EvidenceReviewSystem({
           {isPdf && (
             <>
               {loadingDoc && <small style={{ color: "var(--at-muted)" }}>Rendering page {pageNum}…</small>}
-              {previewError && <div className={styles.errorBox}>{previewError}</div>}
+              {previewError && (
+                <div className={styles.errorBox}>
+                  {previewError}
+                  {doc.excerpt && (
+                    <pre style={{ marginTop: 8, padding: 10, background: "var(--at-surface)", color: "var(--at-text)", border: "1px solid var(--border-subtle)", whiteSpace: "pre-wrap", fontSize: 12.5 }}>
+                      {doc.excerpt}
+                    </pre>
+                  )}
+                </div>
+              )}
               {viewerMode === "canvas" ? (
                 <canvas ref={canvasRef} style={{ maxWidth: "100%", border: "1px solid var(--border-subtle)", background: "#fff" }} />
               ) : (

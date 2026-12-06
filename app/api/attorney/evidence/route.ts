@@ -25,7 +25,11 @@ export async function GET(request: Request) {
   if (!caseId || !objectId) return authJson({ error: 'caseId and objectId are required.' }, 400);
 
   try {
-    const store = createConfiguredEvidenceBlobStore(env as unknown as Record<string, unknown>, createEvidenceObjectCatalog(env.DB));
+    const bindings: Record<string, unknown> = {
+      ...(typeof process !== 'undefined' && process.env ? process.env : {}),
+      ...(env as unknown as Record<string, unknown>),
+    };
+    const store = createConfiguredEvidenceBlobStore(bindings, createEvidenceObjectCatalog(env.DB));
     const { doc, body, size } = await readAssignedCaseEvidence(env.DB, store, access.attorneyId, caseId, objectId);
     const ext = doc.name.split('.').pop()?.toLowerCase() ?? '';
     const inlineMime = ext === 'pdf' ? 'application/pdf'
@@ -46,6 +50,8 @@ export async function GET(request: Request) {
     });
   } catch (err) {
     if (err instanceof AttorneyCaseError) return authJson({ error: err.message, code: err.code }, err.status);
-    return authJson({ error: 'Could not read evidence file.' }, 503);
+    console.error('Attorney evidence read error:', err);
+    const detail = err instanceof Error && err.message ? err.message : 'Could not read evidence file.';
+    return authJson({ error: detail, code: 'evidence_read_failed' }, 503);
   }
 }
