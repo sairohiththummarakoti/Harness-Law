@@ -171,7 +171,20 @@ export function createS3Store(config: S3Config, runtime: Pick<ProviderRuntime, '
   }
   async function get(key: string, version?: string): Promise<StoredObject & { bytes: Uint8Array }> {
     const response = await request('GET', key, undefined, undefined, version);
-    if (!response.ok) { await response.body?.cancel(); throw new ProviderError(response.status === 404 ? 'object_unavailable' : 'storage_unavailable', 'The private object is unavailable.', response.status === 404 ? 404 : 503, response.status >= 500); }
+    if (!response.ok) {
+      let s3Code = '';
+      try {
+        const errText = (await response.text()).slice(0, 1024);
+        const m = errText.match(/<Code>([^<]+)<\/Code>/i);
+        if (m) s3Code = m[1];
+      } catch { /* ignore */ }
+      throw new ProviderError(
+        response.status === 404 ? 'object_unavailable' : 'storage_unavailable',
+        `The private object is unavailable (S3 ${response.status}${s3Code ? `: ${s3Code}` : ''}).`,
+        response.status === 404 ? 404 : 503,
+        response.status >= 500,
+      );
+    }
     const returnedVersion = response.headers.get('x-amz-version-id');
     if ((config.requireVersionId !== false && (!returnedVersion || returnedVersion === 'null')) || (version && returnedVersion !== version)) {
       await response.body?.cancel(); throw new ProviderError('object_version_mismatch', 'The requested immutable object version is unavailable.', 409);
