@@ -47,3 +47,10 @@ yarn-error.log*
 .DS_Store
 
 HarnessLAW AI Platform Research Blueprint.pdf
+
+# Document pipeline build outputs
+/rag-ask.zip
+/rag-indexer.zip
+/document-pipeline/build/
+__pycache__/
+.pytest_cache/

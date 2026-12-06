@@ -32,6 +32,11 @@ declare namespace Cloudflare {
     HARNESS_S3_ACCESS_KEY_ID?: string;
     HARNESS_S3_SECRET_ACCESS_KEY?: string;
     HARNESS_S3_SESSION_TOKEN?: string;
+    HARNESS_RAG_FUNCTION?: string;
+    HARNESS_RAG_REGION?: string;
+    HARNESS_RAG_ACCESS_KEY_ID?: string;
+    HARNESS_RAG_SECRET_ACCESS_KEY?: string;
+    HARNESS_RAG_SESSION_TOKEN?: string;
     HARNESS_SCANNER_URL?: string;
     HARNESS_SCANNER_TOKEN?: string;
     HARNESS_EXTRACTOR_URL?: string;

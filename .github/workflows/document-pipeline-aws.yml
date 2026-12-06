@@ -1,0 +1,141 @@
+name: Document Pipeline AWS CI/CD
+
+# Pull requests: run all unit tests.
+# Push to main (or manual run): tests, then build the Docling image (its build
+# runs tests/selftest_build.py), push it to ECR, update the image Lambdas, and
+# update the rag-indexer zip Lambda if it exists.
+# AWS access uses OIDC only (no long-lived keys): secrets.AWS_ROLE_ARN.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "document-pipeline/**"
+      - ".github/workflows/document-pipeline-aws.yml"
+  push:
+    branches: [main]
+    paths:
+      - "document-pipeline/**"
+      - ".github/workflows/document-pipeline-aws.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # OIDC token for AWS
+  contents: read
+
+concurrency:
+  group: document-pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'docling-lambda' }}
+  PDF_TO_TEXT_LAMBDA: ${{ vars.PDF_TO_TEXT_LAMBDA || 'pdf-to-text' }}
+  CHUNKER_LAMBDA: ${{ vars.CHUNKER_LAMBDA || 'docling-chunker' }}
+  INDEXER_LAMBDA: ${{ vars.INDEXER_LAMBDA || 'rag-indexer' }}
+  WORKER_LAMBDA: ${{ vars.WORKER_LAMBDA || 'evidence-worker' }}
+  ASK_LAMBDA: ${{ vars.ASK_LAMBDA || 'rag-ask' }}
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: document-pipeline
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: document-pipeline/requirements-dev.txt
+
+      - name: Install test dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run unit tests (pipeline + RAG)
+        run: pytest tests/ -v
+
+  deploy:
+    name: Build image and update Lambdas
+    needs: test
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      HAS_AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check AWS role is configured
+        if: env.HAS_AWS_ROLE_ARN != 'true'
+        run: |
+          echo "::error::Missing secrets.AWS_ROLE_ARN. See document-pipeline/DEPLOY.md, section 0."
+          exit 1
+
+      - name: Free disk space for the Docling image
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image (runs selftest_build.py)
+        env:
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+        run: |
+          docker build --provenance=false \
+            -f document-pipeline/docker/Dockerfile \
+            -t "$IMAGE_URI:latest" -t "$IMAGE_URI:${{ github.sha }}" \
+            document-pipeline
+          docker push "$IMAGE_URI:latest"
+          docker push "$IMAGE_URI:${{ github.sha }}"
+
+      - name: Update image Lambdas (pdf-to-text, docling-chunker, evidence-worker)
+        env:
+          IMAGE_URI: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          for fn in "$PDF_TO_TEXT_LAMBDA" "$CHUNKER_LAMBDA" "$WORKER_LAMBDA"; do
+            if ! aws lambda get-function --function-name "$fn" > /dev/null 2>&1; then echo "$fn does not exist; skipping"; continue; fi
+            echo "Updating $fn -> $IMAGE_URI"
+            aws lambda update-function-code --function-name "$fn" --image-uri "$IMAGE_URI" > /dev/null
+            aws lambda wait function-updated-v2 --function-name "$fn"
+          done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Update rag-indexer (zip Lambda), if it exists
+        run: |
+          if ! aws lambda get-function --function-name "$INDEXER_LAMBDA" > /dev/null 2>&1; then
+            echo "$INDEXER_LAMBDA does not exist yet; skipping (create it with DEPLOY.md section 5)."
+            exit 0
+          fi
+          bash document-pipeline/scripts/build_indexer_zip.sh
+          aws lambda update-function-code --function-name "$INDEXER_LAMBDA" \
+            --zip-file fileb://rag-indexer.zip > /dev/null
+          aws lambda wait function-updated-v2 --function-name "$INDEXER_LAMBDA"
+          echo "Updated $INDEXER_LAMBDA"
+
+      - name: Update rag-ask (zip Lambda), if it exists
+        run: |
+          if ! aws lambda get-function --function-name "$ASK_LAMBDA" > /dev/null 2>&1; then
+            echo "$ASK_LAMBDA does not exist yet; skipping (create it with DEPLOY.md section 7)."
+            exit 0
+          fi
+          bash document-pipeline/scripts/build_ask_zip.sh
+          aws lambda update-function-code --function-name "$ASK_LAMBDA" \
+            --zip-file fileb://rag-ask.zip > /dev/null
+          aws lambda wait function-updated-v2 --function-name "$ASK_LAMBDA"
+          echo "Updated $ASK_LAMBDA"

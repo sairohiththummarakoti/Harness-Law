@@ -1,0 +1,22 @@
+[
+  {
+    "Description": "rag-indexer Lambda and the team's console role can manage and query the RAG index",
+    "Rules": [
+      {
+        "ResourceType": "collection",
+        "Resource": ["collection/harness-rag"],
+        "Permission": ["aoss:DescribeCollectionItems", "aoss:CreateCollectionItems", "aoss:UpdateCollectionItems"]
+      },
+      {
+        "ResourceType": "index",
+        "Resource": ["index/harness-rag/*"],
+        "Permission": ["aoss:CreateIndex", "aoss:DescribeIndex", "aoss:UpdateIndex",
+                       "aoss:ReadDocument", "aoss:WriteDocument"]
+      }
+    ],
+    "Principal": [
+      "arn:aws:iam::802651590851:role/pdf-to-text-lambda-role",
+      "CONSOLE_ROLE_ARN"
+    ]
+  }
+]
