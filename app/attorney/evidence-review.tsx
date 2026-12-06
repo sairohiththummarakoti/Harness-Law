@@ -40,6 +40,9 @@ export default function EvidenceReviewSystem({
 }) {
   const docs = caseItem.state.documents.filter(d => !d.sample);
   const [selectedDocId, setSelectedDocId] = useState(initialObjectId || docs[0]?.id || "");
+  useEffect(() => {
+    if (initialObjectId) setSelectedDocId(initialObjectId);
+  }, [initialObjectId]);
   const doc: Evidence | undefined = docs.find(d => d.id === selectedDocId || d.objectId === selectedDocId) ?? docs[0];
   const objectId = doc ? (doc.objectId || doc.id) : "";
 
@@ -48,6 +51,10 @@ export default function EvidenceReviewSystem({
 
   // PDF viewer state
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pdfDocRef = useRef<{ numPages: number; getPage: (n: number) => Promise<unknown>; destroy?: () => Promise<void> } | null>(null);
+  const renderTaskRef = useRef<{ cancel: () => void; promise: Promise<unknown> } | null>(null);
+  const [pdfVersion, setPdfVersion] = useState(0);
+  const [viewerMode, setViewerMode] = useState<"canvas" | "embed">("canvas");
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(1);
   const [scale, setScale] = useState(1.1);
@@ -97,21 +104,77 @@ export default function EvidenceReviewSystem({
   const isPdf = doc ? /\.pdf$/i.test(doc.name) || doc.kind === "PDF" : false;
   const isImage = doc ? /\.(png|jpe?g|webp)$/i.test(doc.name) : false;
 
+  // 1. Fetch PDF bytes and parse document once per document URL
   useEffect(() => {
-    if (!doc || !isPdf) return;
+    if (!doc || !isPdf || !inlineUrl) {
+      pdfDocRef.current = null;
+      return;
+    }
     let cancelled = false;
+    const abort = new AbortController();
     setLoadingDoc(true);
     setPreviewError("");
+    pdfDocRef.current = null;
     (async () => {
       try {
+        const res = await fetch(inlineUrl, { credentials: "same-origin", cache: "no-store", signal: abort.signal });
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const j = await res.json() as { error?: string };
+            if (j?.error) detail = j.error;
+          } catch { /* ignore */ }
+          throw new Error(detail);
+        }
+        const buf = await res.arrayBuffer();
+        if (cancelled) return;
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/form-import-pdf/6.5.438/pdf.worker.mjs";
-        const loadingTask = pdfjs.getDocument({ url: inlineUrl, withCredentials: true });
+        const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buf) });
         const pdf = await loadingTask.promise;
-        if (cancelled) return;
+        if (cancelled) {
+          void (pdf as unknown as { destroy?: () => Promise<void> }).destroy?.();
+          return;
+        }
+        pdfDocRef.current = pdf as unknown as typeof pdfDocRef.current;
         setNumPages(pdf.numPages);
+        setPdfVersion(v => v + 1);
+      } catch (err) {
+        if (!cancelled && !(err instanceof DOMException && err.name === "AbortError")) {
+          const msg = err instanceof Error ? err.message : "Could not load PDF.";
+          setPreviewError(`${msg} — switched to Browser PDF view.`);
+          setViewerMode("embed");
+        }
+      } finally {
+        if (!cancelled) setLoadingDoc(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      abort.abort();
+      const prev = pdfDocRef.current;
+      pdfDocRef.current = null;
+      if (prev?.destroy) void prev.destroy();
+    };
+  }, [doc, inlineUrl, isPdf]);
+
+  // 2. Render current page on canvas (cancels any prior in-flight render task)
+  useEffect(() => {
+    const pdf = pdfDocRef.current;
+    if (!isPdf || viewerMode !== "canvas" || !pdf || pdfVersion === 0) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        renderTaskRef.current?.cancel();
+      } catch { /* ignore */ }
+      try {
+        setLoadingDoc(true);
         const safePage = Math.min(Math.max(1, pageNum), pdf.numPages);
-        const page = await pdf.getPage(safePage);
+        const page = await pdf.getPage(safePage) as {
+          getViewport: (opts: { scale: number }) => { width: number; height: number };
+          render: (opts: unknown) => { cancel: () => void; promise: Promise<unknown> };
+          getTextContent: () => Promise<{ items: Array<{ str?: string }> }>;
+        };
         if (cancelled) return;
         const viewport = page.getViewport({ scale });
         const canvas = canvasRef.current;
@@ -120,21 +183,32 @@ export default function EvidenceReviewSystem({
           if (ctx) {
             canvas.width = viewport.width;
             canvas.height = viewport.height;
-            await page.render({ canvasContext: ctx, viewport, canvas } as never).promise;
+            const task = page.render({ canvasContext: ctx, viewport, canvas });
+            renderTaskRef.current = task;
+            await task.promise;
           }
         }
+        if (cancelled) return;
         const textContent = await page.getTextContent();
         if (!cancelled) {
-          setPageText(textContent.items.map(i => ("str" in i ? i.str : "")).join(" "));
+          setPageText(textContent.items.map(i => (typeof i.str === "string" ? i.str : "")).join(" "));
+          setPreviewError("");
         }
-      } catch {
-        if (!cancelled) setPreviewError("Could not render PDF preview. Use Download to inspect the original file.");
+      } catch (err) {
+        const name = err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
+        if (!cancelled && name !== "RenderingCancelledException") {
+          setPreviewError("Canvas render failed. Switched to Browser PDF view.");
+          setViewerMode("embed");
+        }
       } finally {
         if (!cancelled) setLoadingDoc(false);
       }
     })();
-    return () => { cancelled = true; };
-  }, [inlineUrl, isPdf, pageNum, scale]);
+    return () => {
+      cancelled = true;
+      try { renderTaskRef.current?.cancel(); } catch { /* ignore */ }
+    };
+  }, [isPdf, pageNum, scale, pdfVersion, viewerMode]);
 
   if (!docs.length || !doc) {
     return (
@@ -238,12 +312,19 @@ export default function EvidenceReviewSystem({
             <strong style={{ fontSize: 13 }}>{doc.name}</strong>
             {isPdf && (
               <>
-                <button type="button" className={styles.btnSecondary} disabled={pageNum <= 1} onClick={() => setPageNum(p => Math.max(1, p - 1))} aria-label="Previous page"><ChevronLeft size={14} /></button>
-                <span style={{ fontSize: 12, fontWeight: 600 }}>Page {pageNum} of {numPages}</span>
-                <button type="button" className={styles.btnSecondary} disabled={pageNum >= numPages} onClick={() => setPageNum(p => Math.min(numPages, p + 1))} aria-label="Next page"><ChevronRight size={14} /></button>
-                <button type="button" className={styles.btnSecondary} onClick={() => setScale(s => Math.max(0.6, +(s - 0.15).toFixed(2)))} aria-label="Zoom out"><ZoomOut size={14} /></button>
-                <span style={{ fontSize: 12 }}>{Math.round(scale * 100)}%</span>
-                <button type="button" className={styles.btnSecondary} onClick={() => setScale(s => Math.min(2, +(s + 0.15).toFixed(2)))} aria-label="Zoom in"><ZoomIn size={14} /></button>
+                <button type="button" className={styles.btnSecondary} onClick={() => setViewerMode(m => m === "canvas" ? "embed" : "canvas")}>
+                  {viewerMode === "canvas" ? "Browser PDF" : "Canvas View"}
+                </button>
+                {viewerMode === "canvas" && (
+                  <>
+                    <button type="button" className={styles.btnSecondary} disabled={pageNum <= 1} onClick={() => setPageNum(p => Math.max(1, p - 1))} aria-label="Previous page"><ChevronLeft size={14} /></button>
+                    <span style={{ fontSize: 12, fontWeight: 600 }}>Page {pageNum} of {numPages}</span>
+                    <button type="button" className={styles.btnSecondary} disabled={pageNum >= numPages} onClick={() => setPageNum(p => Math.min(numPages, p + 1))} aria-label="Next page"><ChevronRight size={14} /></button>
+                    <button type="button" className={styles.btnSecondary} onClick={() => setScale(s => Math.max(0.6, +(s - 0.15).toFixed(2)))} aria-label="Zoom out"><ZoomOut size={14} /></button>
+                    <span style={{ fontSize: 12 }}>{Math.round(scale * 100)}%</span>
+                    <button type="button" className={styles.btnSecondary} onClick={() => setScale(s => Math.min(2, +(s + 0.15).toFixed(2)))} aria-label="Zoom in"><ZoomIn size={14} /></button>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -267,10 +348,15 @@ export default function EvidenceReviewSystem({
           {isPdf && (
             <>
               {loadingDoc && <small style={{ color: "var(--at-muted)" }}>Rendering page {pageNum}…</small>}
-              {previewError ? (
-                <div className={styles.errorBox}>{previewError}</div>
+              {previewError && <div className={styles.errorBox}>{previewError}</div>}
+              {viewerMode === "canvas" ? (
+                <canvas ref={canvasRef} style={{ maxWidth: "100%", border: "1px solid var(--border-subtle)", background: "#fff" }} />
               ) : (
-                <canvas ref={canvasRef} style={{ maxWidth: "100%", boxShadow: "0 2px 12px rgba(0,0,0,0.18)", background: "#fff" }} />
+                <iframe
+                  src={inlineUrl}
+                  title={doc.name}
+                  style={{ width: "100%", height: "640px", border: "1px solid var(--border-subtle)", background: "#fff" }}
+                />
               )}
             </>
           )}
