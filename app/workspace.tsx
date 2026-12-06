@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, ArrowLeft, Award, BookOpen, Check, CheckCheck, CheckCircle2, ChevronRight, Circle, Clock3, ExternalLink, FileCheck2, FileText, Fingerprint, FolderOpen, History, LayoutDashboard, ListChecks, Loader2, LockKeyhole, Menu, PanelLeftClose, PanelLeftOpen, Plus, RefreshCw, Search, Settings2, ShieldCheck, Upload, UserRound, UsersRound, X, AlertCircle, Link2, Trash2, Undo2, UnlockKeyhole, Scale, Quote, PencilLine } from "lucide-react";
+import { ArrowDownToLine, ArrowLeft, Bell, BookOpen, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, Clock3, ExternalLink, FileCheck2, FileText, Fingerprint, FolderOpen, History, LayoutDashboard, ListChecks, Loader2, LockKeyhole, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, RefreshCw, Send, Settings2, ShieldCheck, Upload, UserRound, UsersRound, X, AlertCircle, Trash2, Undo2, UnlockKeyhole, Scale, Quote, PencilLine } from "lucide-react";
 import { CRITERIA, applyAction, createEmptyCase, createSampleCase, criterionReady, currentResult, getBlockers, runBlockers, type CaseState, type Claim, type Evidence, type Action } from "@/lib/model";
 import { getOnboardingNextStep } from "@/lib/onboarding";
 import { normalizeWorkspacePage, workspaceHref, criterionParent, evidenceFilterFromSearch } from "@/lib/workspace-navigation";
@@ -36,6 +36,9 @@ const NAV = [
   { id: "criteria", label: "EB-1A Guide", icon: ListChecks },
   { id: "draft", label: "Case draft", icon: PencilLine },
   { id: "review", label: "Review & download", icon: ShieldCheck },
+  { id: "messages", label: "Messages", icon: MessageSquare },
+  { id: "assistant", label: "AI Assistant", icon: Bot },
+  { id: "notifications", label: "Notifications", icon: Bell },
 ];
 const readable = (value: string) => value.replaceAll("_", " ").replace(/^./, s => s.toUpperCase());
 const dateLabel = (value: string | number) => new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -128,6 +131,14 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   const [privacyMessage, setPrivacyMessage] = useState("");
 
   const [manualText, setManualText] = useState("");
+  const [messages, setMessages] = useState<{ id: string; caseId: string; senderRole: "attorney" | "applicant"; senderName: string; body: string; createdAt: number }[]>([]);
+  const [assignedAttorney, setAssignedAttorney] = useState<{ name: string; email: string } | null>(null);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [messageError, setMessageError] = useState("");
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiResponse, setAiResponse] = useState("");
+  const [dismissedNotifs, setDismissedNotifs] = useState<string[]>([]);
   const [caseLoaded, setCaseLoaded] = useState(!user || forceSample);
   const [hasPersonalSnapshot, setHasPersonalSnapshot] = useState(false);
   const [remoteConflict, setRemoteConflict] = useState<{ state: CaseState; revision: number } | null>(null);
@@ -530,6 +541,110 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   const activeCriterion = CRITERIA.find(c => c.id === criterionId);
   const pageTitle = activeCriterion ? criterionDisplayName(activeCriterion.id) : page === "composition" ? "Case draft" : NAV.find(n => n.id === page)?.label || (page === "account" ? "Account & security" : page === "settings" ? "Workspace settings" : "Help & guidance");
 
+  const refreshMessages = useCallback(async () => {
+    if (!user || forceSample) return;
+    try {
+      const res = await fetch("/api/case/messages", { cache: "no-store", headers: { "X-Harness-Account": user.userId } });
+      if (!res.ok) return;
+      const payload = await res.json() as { messages?: typeof messages; assignedAttorney?: typeof assignedAttorney };
+      setMessages(payload.messages ?? []);
+      setAssignedAttorney(payload.assignedAttorney ?? null);
+    } catch { /* Keep workspace usable if messages fail to load. */ }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.userId, forceSample]);
+
+  useEffect(() => {
+    void refreshMessages();
+  }, [refreshMessages]);
+
+  async function sendApplicantMessage() {
+    if (!user || isSample || !messageDraft.trim() || sendingMessage) return;
+    setSendingMessage(true);
+    setMessageError("");
+    try {
+      const res = await fetch("/api/case/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Harness-Account": user.userId },
+        body: JSON.stringify({ body: messageDraft }),
+      });
+      const json = await res.json() as { messages?: typeof messages; assignedAttorney?: typeof assignedAttorney; error?: string };
+      if (!res.ok) throw new Error(json.error || "Could not send message.");
+      setMessages(json.messages ?? []);
+      setAssignedAttorney(json.assignedAttorney ?? null);
+      setMessageDraft("");
+      notify("Message sent.");
+    } catch (err) {
+      setMessageError(err instanceof Error ? err.message : "Could not send message.");
+    } finally {
+      setSendingMessage(false);
+    }
+  }
+
+  function runWorkspaceAssistant(prompt: string) {
+    const clean = prompt.trim() || "Summarize my EB-1A preparation status";
+    const gaps = getBlockers(state);
+    const readyCount = state.criteria.filter(id => criterionReady(state, id)).length;
+    const unresolvedFacts = state.facts.filter(f => f.status === "unresolved" || f.status === "issue");
+    const lines = [
+      `EB-1A Workspace Assistant (Advisory Only)`,
+      `Query: ${clean}`,
+      ``,
+      `Case Snapshot (${state.name || "My EB-1A preparation"}):`,
+      `• Profile: ${state.profile.confirmed ? "Confirmed" : "Needs confirmation"}`,
+      `• Criteria selected: ${state.criteria.length}/10 (${readyCount} ready; USCIS requires at least 3 regulatory criteria + Final Merits Determination)`,
+      `• Evidence files uploaded: ${state.documents.length}`,
+      `• Open fact checks: ${unresolvedFacts.length}`,
+      ``,
+      gaps.length
+        ? `Recommended Next Actions:\n${gaps.slice(0, 5).map((g, i) => `${i + 1}. ${g.title} — ${g.detail}`).join("\n")}`
+        : `All core preparation items look complete. Proceed to Review & download or coordinate with your assigned attorney.`,
+    ];
+    setAiResponse(lines.join("\n"));
+  }
+
+  const notificationItems = [
+    ...messages
+      .filter(m => m.senderRole === "attorney")
+      .slice(-5)
+      .reverse()
+      .map(m => ({
+        id: `msg-${m.id}`,
+        tone: "amber" as const,
+        title: `Message from ${m.senderName}`,
+        detail: m.body,
+        actionLabel: "Open Messages",
+        page: "messages",
+      })),
+    ...state.facts
+      .filter(f => f.status === "unresolved" || f.status === "issue")
+      .map(f => ({
+        id: `fact-${f.id}`,
+        tone: "amber" as const,
+        title: `Fact needs confirmation: ${f.label}`,
+        detail: f.reason || "Compare against your uploaded source document.",
+        actionLabel: "Review evidence",
+        page: "evidence",
+      })),
+    ...state.documents
+      .filter(d => d.status === "needs_attention")
+      .map(d => ({
+        id: `doc-${d.id}`,
+        tone: "amber" as const,
+        title: `Document needs attention: ${d.name}`,
+        detail: d.issue || "Review or replace this file in your Evidence library.",
+        actionLabel: "Open Evidence library",
+        page: "evidence",
+      })),
+    ...(state.activities || []).slice(0, 5).map(a => ({
+      id: `act-${a.id}`,
+      tone: "gray" as const,
+      title: a.title,
+      detail: `${a.detail} (${dateLabel(a.at)})`,
+      actionLabel: "View Overview",
+      page: "dashboard",
+    })),
+  ].filter(item => !dismissedNotifs.includes(item.id));
+
   function selectedSectionRow(id: string) {
     const result = currentResult(state, id);
     const sources = state.documents.filter(document => document.associations.some(association => association.criterion === id && association.status === "confirmed")).length;
@@ -697,6 +812,18 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     </form>;
   }
 
+  function messagesScreen() {
+    return <><div className="page-heading"><div><span className="eyebrow">ATTORNEY &amp; CASE COMMUNICATION</span><h1>Messages</h1><p className="title-subtitle">{assignedAttorney ? `Direct thread with your assigned attorney: ${assignedAttorney.name} (${assignedAttorney.email})` : "Secure case messages and document requests from your legal team."}</p></div>{!isSample && user && <button type="button" className="button secondary small" onClick={() => void refreshMessages()}><RefreshCw size={14} />Refresh</button>}</div><section className="panel"><div className="panel-header"><h2>Case Conversation</h2><Pill tone={assignedAttorney ? "green" : "gray"}>{assignedAttorney ? `Assigned: ${assignedAttorney.name}` : "No attorney assigned yet"}</Pill></div><div className="panel-body">{isSample || !user ? <p className="field-help">Sign in to your personal workspace to exchange messages with an assigned attorney.</p> : <>{messages.length === 0 ? <EmptyState icon={<MessageSquare size={26} />} title="No messages yet">Messages and document requests from your attorney will appear here.</EmptyState> : <div style={{ display: "grid", gap: 10 }}>{messages.map(m => <div key={m.id} className="notice info" style={{ justifyContent: "space-between", alignItems: "flex-start" }}><div style={{ width: "100%" }}><div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}><strong>{m.senderName} ({m.senderRole === "attorney" ? "Attorney" : "You"})</strong><small>{new Date(m.createdAt * 1000).toLocaleString()}</small></div><p style={{ margin: 0 }}>{m.body}</p></div></div>)}</div>}{messageError && <div className="notice warning" role="alert"><AlertCircle size={18} /><div>{messageError}</div></div>}<div style={{ display: "grid", gap: 8, marginTop: 12 }}><label className="field"><span className="field-label">Reply or ask a question</span><textarea className="textarea" rows={3} value={messageDraft} onChange={e => setMessageDraft(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); void sendApplicantMessage(); } }} placeholder="Write a message to your attorney… (Ctrl+Enter to send)" /></label><div><button type="button" className="button primary small" disabled={sendingMessage || !messageDraft.trim()} onClick={() => void sendApplicantMessage()}><Send size={14} />{sendingMessage ? "Sending…" : "Send message"}</button></div></div></> }</div></section></>;
+  }
+
+  function assistantScreen() {
+    return <><div className="page-heading"><div><span className="eyebrow">PREPARATION GUIDANCE</span><h1>AI Assistant</h1><p className="title-subtitle">Case-aware EB-1A preparation checks grounded in your profile, criteria, and uploaded evidence.</p></div></div><section className="panel"><div className="panel-header"><h2>Ask about your EB-1A case</h2><Pill tone="amber">Advisory only</Pill></div><div className="panel-body"><div className="inline-actions" style={{ flexWrap: "wrap", gap: 8 }}><button type="button" className="button secondary small" onClick={() => runWorkspaceAssistant("What should I work on next?")}>What should I do next?</button><button type="button" className="button secondary small" onClick={() => runWorkspaceAssistant("Check my criteria & evidence readiness")}>Check evidence readiness</button><button type="button" className="button secondary small" onClick={() => runWorkspaceAssistant("Identify missing facts or potential gaps")}>Identify gaps</button></div><form style={{ display: "flex", gap: 8, marginTop: 12 }} onSubmit={e => { e.preventDefault(); runWorkspaceAssistant(aiPrompt); }}><input className="input" value={aiPrompt} onChange={e => setAiPrompt(e.target.value)} placeholder="Ask a question about your EB-1A case…" /><button type="submit" className="button primary small"><Bot size={14} /> Ask</button></form>{aiResponse && <pre style={{ marginTop: 12, padding: 14, borderRadius: 6, background: "rgba(15, 23, 42, 0.06)", whiteSpace: "pre-wrap", fontSize: 13, lineHeight: 1.55 }}>{aiResponse}</pre>}</div></section></>;
+  }
+
+  function notificationsScreen() {
+    return <><div className="page-heading"><div><span className="eyebrow">ALERTS &amp; UPDATES</span><h1>Notifications</h1><p className="title-subtitle">Attorney requests, unresolved facts, document alerts, and recent case activity.</p></div>{notificationItems.length > 0 && <button type="button" className="button secondary small" onClick={() => setDismissedNotifs(prev => [...prev, ...notificationItems.map(i => i.id)])}>Dismiss all</button>}</div><section className="panel"><div className="panel-header"><h2>Recent Notifications ({notificationItems.length})</h2></div><div className="panel-body">{notificationItems.length === 0 ? <EmptyState icon={<Bell size={26} />} title="You're all caught up">No pending alerts, document requests, or unresolved facts right now.</EmptyState> : <div style={{ display: "grid", gap: 10 }}>{notificationItems.map(item => <div key={item.id} className={`notice ${item.tone === "amber" ? "warning" : "info"}`} style={{ justifyContent: "space-between", alignItems: "center" }}><div><strong>{item.title}</strong><p style={{ margin: "2px 0 0" }}>{item.detail}</p></div><div className="inline-actions"><button type="button" className="button secondary small" onClick={() => navigate(item.page)}>{item.actionLabel}<ChevronRight size={14} /></button><button type="button" className="icon-button" aria-label="Dismiss notification" onClick={() => setDismissedNotifs(prev => [...prev, item.id])}><X size={15} /></button></div></div>)}</div>}</div></section></>;
+  }
+
   function settingsScreen() {
     return <><div className="page-heading"><div><span className="eyebrow">YOUR WORKSPACE, YOUR CONTROL</span><h1>Workspace settings</h1><p className="title-subtitle">A clear view of how this workspace works.</p></div></div><div className="settings-grid"><section className="panel"><div className="panel-header"><h2>Service availability</h2><Settings2 size={19} /></div><div className="panel-body"><div className="summary-line"><span>Case save & recovery</span><Pill tone={user ? "green" : "gray"}>{user ? "Connected" : "Sign-in required"}</Pill></div><div className="summary-line"><span>Private file storage</span><Pill tone="amber">Quarantine only</Pill></div>{["Evidence safety scanning & extraction", "AI criterion processing", "Approved production rules", "Official form templates", "Final packet assembly"].map(label => <div className="summary-line" key={label}><span>{label}</span><Pill tone="amber">Not connected</Pill></div>)}<p className="field-help">Fictional sample runs demonstrate status and version handling. Personal documents are never sent to an external AI provider by this release.</p></div></section><section className="panel"><div className="panel-header"><h2>Privacy & consent</h2><ShieldCheck size={19} /></div><div className="panel-body"><p>Your case and uploaded evidence are saved privately to your authenticated account. Consent is recorded once during signup.</p><p>Server safety scanning, evidence extraction, and external AI processing are not connected in this release. Uploading a file does not mark it verified.</p><p>Site analytics measure visits, devices, and approximate locations without including your case answers or document contents. <a className="link-button" href="/privacy">Read our privacy notice</a></p>{privacyPreferences()}</div></section><section className="panel"><div className="panel-header"><h2>Optional attorney review</h2><UsersRound size={19} /></div><div className="panel-body"><p>A qualified attorney can help assess the record and your circumstances. Attorney engagement, invitations, and secure sharing are not connected in this release.</p><p>No attorney has been invited or engaged through this workspace. Applicant self-review and working-draft downloads remain available.</p><button className="button secondary small" onClick={downloadDraft}><ArrowDownToLine size={15} />Download for your own review</button></div></section><section className="panel"><div className="panel-header"><h2>Your case</h2><FolderOpen size={19} /></div><div className="panel-body"><Field label="Case name" value={state.name} onChange={name => dispatch({ type: "rename", name })} /><p className="field-help">{isSample ? "Sample changes stay in this browser session. Sign in to create a private saved case." : "You can bookmark any workspace section and use Back or Forward to return to it."}</p><div className="inline-actions">{user && state.mode === "personal" && <button className="button secondary small" onClick={exploreSample}>Explore fictional sample</button>}{forceSample && user ? <a className="button secondary small" href="/workspace">Open my personal case</a> : user ? <button className="button danger small" onClick={() => setModal({ kind: "reset" })}>Start a new personal case</button> : <a className="button primary small" href="/signup">Sign in to save<ChevronRight size={14} /></a>}<button className="link-button" onClick={downloadLocal}>Export local case copy</button></div></div></section></div></>;
   }
@@ -714,7 +841,8 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
       <section className="case-context" aria-labelledby="sidebar-case-label"><span className="case-context-icon" aria-hidden="true"><FolderOpen size={18} /></span><div className="case-context-copy"><span id="sidebar-case-label" className="case-context-label">CURRENT CASE</span><strong>{state.name || "My EB-1A preparation"}</strong><span className="case-context-status">{isSample ? "Fictional sample" : "Private workspace"}</span></div></section>
       <nav>
         <div className="nav-group"><span className="nav-label">YOUR WORKSPACE</span>{NAV.slice(0, 4).map(item => <button key={item.id} className={`nav-item ${page === item.id || item.id === "criteria" && criterionId ? "active" : ""}`} onClick={() => navigate(item.id)} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id || item.id === "draft" && page === "composition" || item.id === "criteria" && !!criterionId ? "page" : undefined}><item.icon size={18} aria-hidden="true" /><span>{item.label}</span>{item.id === "evidence" && <span className="nav-count">{state.documents.length}</span>}</button>)}</div>
-        <div className="nav-group"><span className="nav-label">YOUR APPLICATION</span>{NAV.slice(4).map(item => <button key={item.id} className={`nav-item ${(page === item.id || item.id === "draft" && page === "composition") ? "active" : ""}`} onClick={() => navigate(item.id)} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id || item.id === "draft" && page === "composition" || item.id === "criteria" && !!criterionId ? "page" : undefined}><item.icon size={18} aria-hidden="true" /><span>{item.label}</span>{item.id === "draft" && state.composition && <span className="tiny-label">DRAFT</span>}</button>)}</div>
+        <div className="nav-group"><span className="nav-label">YOUR APPLICATION</span>{NAV.slice(4, 6).map(item => <button key={item.id} className={`nav-item ${(page === item.id || item.id === "draft" && page === "composition") ? "active" : ""}`} onClick={() => navigate(item.id)} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id || item.id === "draft" && page === "composition" || item.id === "criteria" && !!criterionId ? "page" : undefined}><item.icon size={18} aria-hidden="true" /><span>{item.label}</span>{item.id === "draft" && state.composition && <span className="tiny-label">DRAFT</span>}</button>)}</div>
+        <div className="nav-group"><span className="nav-label">COMMUNICATION &amp; TOOLS</span>{NAV.slice(6).map(item => <button key={item.id} className={`nav-item ${page === item.id ? "active" : ""}`} onClick={() => navigate(item.id)} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined} aria-current={page === item.id ? "page" : undefined}><item.icon size={18} aria-hidden="true" /><span>{item.label}</span>{item.id === "messages" && messages.length > 0 && <span className="nav-count">{messages.length}</span>}{item.id === "notifications" && notificationItems.length > 0 && <span className="nav-count">{notificationItems.length}</span>}</button>)}</div>
       </nav>
       <div className="sidebar-bottom">
         <WorkspaceAccountMenu
@@ -734,7 +862,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
       </div>
     </aside>
     <div className="app-body"><header className="topbar"><div className="breadcrumbs"><button className="icon-button mobile-only" aria-label={mobileOpen ? "Close navigation" : "Open navigation"} aria-controls="workspace-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen(!mobileOpen)}><Menu size={21} /></button>{page !== "dashboard" && <><button className="link-button" onClick={() => navigate("dashboard")}>Overview</button><ChevronRight size={13} /></>}{criterionId && <><button className="link-button" onClick={() => navigate("criteria")}>EB-1A Guide</button><ChevronRight size={13} /></>}<strong>{pageTitle}</strong></div><div className="topbar-actions">{page === "account" ? <span className="save-state"><ShieldCheck size={15} />Account settings</span> : <span className={`save-state ${saveStatus}`} role="status" aria-live="polite">{saveStatus === "saving" || saveStatus === "loading" ? <Loader2 className="spin" size={14} /> : saveStatus === "saved" ? <CheckCheck size={15} /> : saveStatus === "error" || saveStatus === "conflict" ? <AlertCircle size={14} /> : <span className="dot" />}{saveStatus === "sample" ? "Sample · changes temporary" : saveStatus === "saving" ? "Saving…" : saveStatus === "saved" ? "All changes saved" : saveStatus === "loading" ? "Loading your case…" : saveStatus === "conflict" ? "Save conflict" : "Save failed"}</span>}</div></header>
-      <main className="workspace" id="main-content" tabIndex={-1}>{evidenceSetup && <><header className="evidence-setup-header"><a href={user ? "/workspace" : "/"} aria-label={user ? "Harness Law workspace" : "Harness Law home"}><BrandLogo /></a><span className="setup-progress-label"><CheckCircle2 size={17} /> Intake saved</span><form action="/api/auth/logout" method="post" target="_top"><button className="link-button" type="submit">Sign out</button></form></header><section className="evidence-setup-intro"><div><span className="eyebrow">YOUR WORKSPACE IS READY</span><h1>Add your evidence.</h1><p>Upload files or connect a cloud folder. You can also add evidence later from your workspace.</p></div><div className="evidence-setup-actions"><button className="button primary" disabled={controlsDisabled || finishingSetup} onClick={() => void finishEvidenceSetup(hasSetupEvidence ? "continue" : "skip")}>{finishingSetup ? "Saving…" : hasSetupEvidence ? "Continue to overview" : "Add evidence later"}</button></div></section></>}{!evidenceSetup && page !== "account" && !isSample && setupFocus && <section className="notice info" aria-label="Your preparation focus"><ListChecks size={20} /><div><strong>Your focus: {setupFocus.title}</strong><p>{setupFocus.description}</p><button className="link-button" onClick={() => navigate(setupFocus.page)}>{setupFocus.action}<ChevronRight size={14} /></button></div></section>}{page !== "account" && (saveStatus === "error" || saveStatus === "conflict") && <div className="notice warning" role="alert"><AlertCircle size={20} /><div><strong>{saveStatus === "conflict" ? "Your local edits are preserved" : "Your changes need attention"}</strong><p>{saveMessage}</p><div className="inline-actions">{saveStatus === "error" && <button className="button secondary small" onClick={() => loaded.current ? void persist() : window.location.reload()}>Retry {caseLoaded ? "save" : "load"}</button>}<button className="link-button" onClick={downloadLocal}>Download local copy</button>{saveStatus === "conflict" && remoteConflict && <><button className="link-button" onClick={() => { if (!window.confirm("Replace the other saved version with the changes in this window? Download a local copy first if you need both versions.")) return; serverRevision.current = remoteConflict.revision; dirty.current = true; changeVersion.current++; setRemoteConflict(null); setSaveStatus("saving"); setSaveMessage(""); void persist(); }}>Keep my local version</button><button className="link-button" onClick={() => { if (!window.confirm("Discard the changes in this window and use the saved version? Download a local copy first to preserve them.")) return; stateRef.current = remoteConflict.state; setState(remoteConflict.state); serverRevision.current = remoteConflict.revision; dirty.current = false; setRemoteConflict(null); setSaveStatus("saved"); }}>Use saved version</button></>}{saveMessage.includes("session") && <a className="link-button" target="_blank" rel="noreferrer" href="/signin">Sign in again<ExternalLink size={13} /></a>}</div></div></div>}{page === "account" ? <AccountPanel user={user} onNavigate={navigate} isSample={isSample} /> : page === "dashboard" ? dashboard() : page === "profile" ? profileScreen() : page === "criteria" ? criteriaScreen() : page === "evidence" ? evidenceScreen() : criterionId ? criterionScreen() : page === "composition" ? compositionScreen() : page === "draft" ? draftScreen() : page === "review" ? reviewScreen() : page === "help" ? <WorkspaceHelp onNavigate={navigate} /> : settingsScreen()}<footer className="workspace-footer"><span>Thoughtfully prepared. Always your story.</span><span><BrandLogo className="footer-brand" /><small>·</small>{isSample ? "Fictional sample workspace" : "Private applicant workspace"}</span></footer></main>
+      <main className="workspace" id="main-content" tabIndex={-1}>{evidenceSetup && <><header className="evidence-setup-header"><a href={user ? "/workspace" : "/"} aria-label={user ? "Harness Law workspace" : "Harness Law home"}><BrandLogo /></a><span className="setup-progress-label"><CheckCircle2 size={17} /> Intake saved</span><form action="/api/auth/logout" method="post" target="_top"><button className="link-button" type="submit">Sign out</button></form></header><section className="evidence-setup-intro"><div><span className="eyebrow">YOUR WORKSPACE IS READY</span><h1>Add your evidence.</h1><p>Upload files or connect a cloud folder. You can also add evidence later from your workspace.</p></div><div className="evidence-setup-actions"><button className="button primary" disabled={controlsDisabled || finishingSetup} onClick={() => void finishEvidenceSetup(hasSetupEvidence ? "continue" : "skip")}>{finishingSetup ? "Saving…" : hasSetupEvidence ? "Continue to overview" : "Add evidence later"}</button></div></section></>}{!evidenceSetup && page !== "account" && !isSample && setupFocus && <section className="notice info" aria-label="Your preparation focus"><ListChecks size={20} /><div><strong>Your focus: {setupFocus.title}</strong><p>{setupFocus.description}</p><button className="link-button" onClick={() => navigate(setupFocus.page)}>{setupFocus.action}<ChevronRight size={14} /></button></div></section>}{page !== "account" && (saveStatus === "error" || saveStatus === "conflict") && <div className="notice warning" role="alert"><AlertCircle size={20} /><div><strong>{saveStatus === "conflict" ? "Your local edits are preserved" : "Your changes need attention"}</strong><p>{saveMessage}</p><div className="inline-actions">{saveStatus === "error" && <button className="button secondary small" onClick={() => loaded.current ? void persist() : window.location.reload()}>Retry {caseLoaded ? "save" : "load"}</button>}<button className="link-button" onClick={downloadLocal}>Download local copy</button>{saveStatus === "conflict" && remoteConflict && <><button className="link-button" onClick={() => { if (!window.confirm("Replace the other saved version with the changes in this window? Download a local copy first if you need both versions.")) return; serverRevision.current = remoteConflict.revision; dirty.current = true; changeVersion.current++; setRemoteConflict(null); setSaveStatus("saving"); setSaveMessage(""); void persist(); }}>Keep my local version</button><button className="link-button" onClick={() => { if (!window.confirm("Discard the changes in this window and use the saved version? Download a local copy first to preserve them.")) return; stateRef.current = remoteConflict.state; setState(remoteConflict.state); serverRevision.current = remoteConflict.revision; dirty.current = false; setRemoteConflict(null); setSaveStatus("saved"); }}>Use saved version</button></>}{saveMessage.includes("session") && <a className="link-button" target="_blank" rel="noreferrer" href="/signin">Sign in again<ExternalLink size={13} /></a>}</div></div></div>}{page === "account" ? <AccountPanel user={user} onNavigate={navigate} isSample={isSample} /> : page === "dashboard" ? dashboard() : page === "profile" ? profileScreen() : page === "criteria" ? criteriaScreen() : page === "evidence" ? evidenceScreen() : criterionId ? criterionScreen() : page === "composition" ? compositionScreen() : page === "draft" ? draftScreen() : page === "review" ? reviewScreen() : page === "messages" ? messagesScreen() : page === "assistant" ? assistantScreen() : page === "notifications" ? notificationsScreen() : page === "help" ? <WorkspaceHelp onNavigate={navigate} /> : settingsScreen()}<footer className="workspace-footer"><span>Thoughtfully prepared. Always your story.</span><span><BrandLogo className="footer-brand" /><small>·</small>{isSample ? "Fictional sample workspace" : "Private applicant workspace"}</span></footer></main>
     </div>
     <input ref={node => { folderInput.current = node; node?.setAttribute("webkitdirectory", ""); }} className="sr-only" type="file" multiple aria-label="Upload evidence folder" onChange={event => void uploadFiles(Array.from(event.target.files || []), null, uploadFolderId.current, true)} />
     <input ref={fileInput} className="sr-only" type="file" multiple accept=".pdf,.docx,.jpg,.jpeg,.png,.txt,.md,.markdown,.csv,.json" aria-label="Upload evidence files" onChange={e => { const target = replacementId.current; replacementId.current = null; void uploadFiles(Array.from(e.target.files || []), target, uploadFolderId.current); }} />
