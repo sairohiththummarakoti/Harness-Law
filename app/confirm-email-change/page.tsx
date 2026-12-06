@@ -1,14 +1,17 @@
 import AuthForm from '../auth-form';
 import { BrandLogo } from "@/components/brand-logo";
+import { getAppUser } from '../auth';
 import styles from '../entry.module.css';
 
+export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Confirm email change · Harness Law' };
 
-export default function ConfirmEmailChange() {
+export default async function ConfirmEmailChange() {
+  const user = await getAppUser();
   return (
     <div className={styles.entry}>
       <header className={styles.header}>
-        <a className={styles.brand} href="/" aria-label="Harness Law home"><BrandLogo /></a>
+        <a className={styles.brand} href={user ? '/workspace' : '/'} aria-label={user ? 'Harness Law workspace' : 'Harness Law home'}><BrandLogo /></a>
         <a className={styles.homeLink} href="/account">Account</a>
       </header>
       <main className={styles.authLayout}>

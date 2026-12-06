@@ -1,14 +1,16 @@
 import AuthForm from "../auth-form";
 import { BrandLogo } from "@/components/brand-logo";
+import { getAppUser } from "../auth";
 import styles from "../entry.module.css";
 
 export const dynamic = "force-dynamic";
 
-export default function ResetPassword() {
+export default async function ResetPassword() {
+  const user = await getAppUser();
   return (
     <div className={styles.entry}>
       <header className={styles.header}>
-        <a className={styles.brand} href="/" aria-label="Harness Law home"><BrandLogo /></a>
+        <a className={styles.brand} href={user ? "/workspace" : "/"} aria-label={user ? "Harness Law workspace" : "Harness Law home"}><BrandLogo /></a>
         <a className={styles.homeLink} href="/signin">Sign in</a>
       </header>
       <main className={styles.authLayout}>

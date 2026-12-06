@@ -4,6 +4,8 @@ import { createConfiguredEvidenceBlobStore } from '../evidence-blob-store.ts';
 import { createEvidenceObjectCatalog } from '../evidence-d1.ts';
 import type { ObjectStore } from '../integrations/provider-contracts.ts';
 import { acceptAccountConsent, STORAGE_CONSENT_VERSION } from '../account-consent.ts';
+import { createEmptyCase } from '../model.ts';
+import { applyIntakeStep, getIntakeSteps, type IntakeAnswers } from '../intake.ts';
 // @ts-ignore Node's built-in test runner requires explicit TypeScript extensions.
 import { firebaseSignUp, firebaseSendEmailVerification, firebaseVerifyEmail, firebaseSignIn, firebaseLookupUser, firebaseSendPasswordReset, firebaseConfirmPasswordReset, firebaseDeleteUser, firebaseUpdatePassword, FirebaseAuthError, type FirebaseAuthConfig } from './firebase.ts';
 
@@ -30,6 +32,7 @@ export interface PasswordAuthEnv {
   HARNESS_S3_ACCESS_KEY_ID?: string;
   HARNESS_S3_SECRET_ACCESS_KEY?: string;
   HARNESS_S3_SESSION_TOKEN?: string;
+  HARNESS_DRIVE_TOKEN_SECRET?: string;
 }
 const VERIFY_TTL = 600;
 const SESSION_TTL = 86400;
@@ -55,44 +58,44 @@ function getFirebaseConfig(env: PasswordAuthEnv): FirebaseAuthConfig | null {
   };
 }
 
-async function passwordDigest(password: string, salt = crypto.getRandomValues(new Uint8Array(16))) {
+export async function passwordDigest(password: string, salt = crypto.getRandomValues(new Uint8Array(16)), iterations = 100000) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 310000 }, key, 256);
-  return `pbkdf2-sha256$310000$${btoa(String.fromCharCode(...salt))}$${btoa(String.fromCharCode(...new Uint8Array(bits)))}`;
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+  return `pbkdf2-sha256$${iterations}$${btoa(String.fromCharCode(...salt))}$${btoa(String.fromCharCode(...new Uint8Array(bits)))}`;
 }
 
 async function verifyPassword(password: string, saved: string) {
   const [algorithm, rounds, encodedSalt, encodedHash] = saved.split('$');
-  if (algorithm !== 'pbkdf2-sha256' || rounds !== '310000' || !encodedSalt || !encodedHash) return false;
+  if (algorithm !== 'pbkdf2-sha256' || (rounds !== '100000' && rounds !== '310000') || !encodedSalt || !encodedHash) return false;
   const salt = Uint8Array.from(atob(encodedSalt), c => c.charCodeAt(0));
-  const actual = await passwordDigest(password, salt);
+  const actual = await passwordDigest(password, salt, Number(rounds));
   const a = new TextEncoder().encode(actual), b = new TextEncoder().encode(saved);
   let diff = a.length ^ b.length;
   for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i % a.length] || 0) ^ (b[i % b.length] || 0);
   return diff === 0;
 }
 
-async function sendMail(env: PasswordAuthEnv, to: string, subject: string, text: string) {
+export async function sendMail(env: PasswordAuthEnv, to: string, subject: string, text: string) {
   const local = env.HARNESS_MAIL_MODE === 'local';
   const from = env.HARNESS_MAIL_FROM || (local ? 'Harness Law <no-reply@example.test>' : '');
-  if (env.EMAIL) {
-    if (!from) throw new Error('mail_unconfigured');
-    await env.EMAIL.send({ from, to, subject, text });
-    return;
-  }
-  if (local) throw new Error('local_email_binding_unavailable');
-  if (env.HARNESS_MAIL_API_URL && env.HARNESS_MAIL_API_KEY) {
+  if (!local && env.HARNESS_MAIL_API_URL && env.HARNESS_MAIL_API_KEY) {
     if (!from) throw new Error('mail_unconfigured');
     const response = await fetch(env.HARNESS_MAIL_API_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.HARNESS_MAIL_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from, to, subject, text }),
       signal: AbortSignal.timeout(10000),
-      redirect: 'error'
+      redirect: 'manual'
     });
     if (!response.ok) throw new Error('mail_delivery_failed');
     return;
   }
+  if (env.EMAIL) {
+    if (!from) throw new Error('mail_unconfigured');
+    await env.EMAIL.send({ from, to, subject, text });
+    return;
+  }
+  if (local) throw new Error('local_email_binding_unavailable');
   throw new Error('mail_unconfigured');
 }
 
@@ -141,7 +144,7 @@ async function authenticateFirebase(config: FirebaseAuthConfig, email: string, p
   return { ...signedIn, user };
 }
 
-const testLinkEnabled = (env: PasswordAuthEnv) => env.HARNESS_MAIL_MODE === 'local' && process.env.NODE_ENV === 'development';
+export const testLinkEnabled = (env: PasswordAuthEnv) => env.HARNESS_MAIL_MODE === 'local' && process.env.NODE_ENV === 'development';
 
 export async function readPasswordUser(db: DB, cookieHeader: string, secure = true) {
   const name = sessionCookie(secure);
@@ -174,7 +177,62 @@ async function body(request: Request) {
   try { return JSON.parse(raw) as Record<string, unknown>; } catch { return null; }
 }
 
-export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv, action: 'register' | 'verify' | 'resend' | 'login' | 'logout' | 'forgot' | 'reset' | 'change-email' | 'email-change' | 'delete-account' | 'change-password', actorId?: string) {
+function pendingSecret(env: PasswordAuthEnv, isDev: boolean): string {
+  return (env.HARNESS_DRIVE_TOKEN_SECRET || env.HARNESS_TURNSTILE_SECRET_KEY || env.HARNESS_S3_SECRET_ACCESS_KEY || (isDev ? 'harness-dev-pending-registration-secret' : '')).trim();
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(value: string): Uint8Array {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (value.length % 4)) % 4);
+  return Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+}
+
+async function pendingAesKey(secret: string): Promise<CryptoKey> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`pending-register:${secret}`));
+  return crypto.subtle.importKey('raw', digest, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+type PendingRegistrationPayload = {
+  name: string;
+  email: string;
+  password: string;
+  termsVersion: string;
+  privacyVersion: string;
+  consentVersion: string;
+  exp: number;
+};
+
+async function sealPendingRegistration(secret: string, payload: PendingRegistrationPayload): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await pendingAesKey(secret);
+  const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded));
+  return `${toBase64Url(iv)}.${toBase64Url(encrypted)}`;
+}
+
+async function openPendingRegistration(secret: string, token: string, now: number): Promise<PendingRegistrationPayload | null> {
+  if (!secret || !token.includes('.')) return null;
+  const [ivPart, dataPart] = token.split('.');
+  if (!ivPart || !dataPart) return null;
+  try {
+    const iv = fromBase64Url(ivPart);
+    const data = fromBase64Url(dataPart);
+    const key = await pendingAesKey(secret);
+    const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, data as BufferSource);
+    const parsed = JSON.parse(new TextDecoder().decode(decrypted)) as Partial<PendingRegistrationPayload>;
+    if (!parsed || typeof parsed.email !== 'string' || typeof parsed.name !== 'string' || typeof parsed.password !== 'string' || typeof parsed.exp !== 'number' || parsed.exp < now) {
+      return null;
+    }
+    return parsed as PendingRegistrationPayload;
+  } catch {
+    return null;
+  }
+}
+
+export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv, action: 'register' | 'prepare-register' | 'complete-register' | 'verify' | 'resend' | 'login' | 'logout' | 'forgot' | 'reset' | 'change-email' | 'email-change' | 'delete-account' | 'change-password', actorId?: string) {
   if (!env.DB) return jsonError('auth_unavailable', 'Account service is unavailable.', 503);
   const fbConfig = getFirebaseConfig(env);
 
@@ -214,7 +272,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
   if (secure === null) return jsonError('https_required', 'A secure connection is required.', 403);
   const data = await body(request);
   if (!data) return jsonError('invalid_request', 'Check the form and try again.', 400);
-  if (['register', 'login', 'forgot', 'resend', 'reset'].includes(action) && !await verifyBot(env, data, request)) {
+  if (['register', 'prepare-register', 'login', 'forgot', 'resend', 'reset'].includes(action) && !await verifyBot(env, data, request)) {
     return jsonError('bot_check_failed', 'Complete the security check, then try again.', 403);
   }
 
@@ -226,8 +284,112 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
   if (!await rateLimit(env.DB, `ip:${ip}:${action}`, isDev ? 100 : (action === 'login' ? 20 : 8), 900, now)) {
     return jsonError('rate_limited', 'Too many attempts. Please wait and try again.', 429);
   }
-  if (['register', 'login', 'forgot', 'resend'].includes(action) && !EMAIL.test(email)) {
+  if (['register', 'prepare-register', 'login', 'forgot', 'resend'].includes(action) && !EMAIL.test(email)) {
     return jsonError('invalid_email', 'Enter a valid email address.', 422);
+  }
+
+  if (action === 'prepare-register') {
+    if (!canRegister(env)) return jsonError('registration_not_configured', 'Registration is not enabled until approved policy versions, email delivery, or Firebase authentication are configured.', 503);
+    const name = typeof data.name === 'string' ? data.name.trim() : '';
+    const password = typeof data.password === 'string' ? data.password : '';
+    if (name.length < 1 || name.length > 200 || password.length < 8 || password.length > 1024 || data.acceptedTerms !== true || data.acceptedStorage !== true || data.consentVersion !== STORAGE_CONSENT_VERSION) {
+      return jsonError('invalid_fields', 'Enter your name, a password of at least 8 characters, and accept the account agreement and evidence storage permission.', 422);
+    }
+    if (!await rateLimit(env.DB, `email:${await tokenHash(email)}:register`, isDev ? 100 : 3, 3600, now)) {
+      return jsonError('rate_limited', 'Too many attempts. Please try later.', 429);
+    }
+    const existing = await env.DB.prepare('SELECT user_id FROM password_accounts WHERE email=?').bind(email).first<{ user_id: string }>();
+    if (existing) {
+      return jsonError('email_exists', 'This email is already registered. Try logging in or resetting your password.', 409);
+    }
+    const secret = pendingSecret(env, isDev);
+    if (!secret) return jsonError('registration_not_configured', 'Registration security key is unavailable.', 503);
+    const pendingToken = await sealPendingRegistration(secret, {
+      name,
+      email,
+      password,
+      termsVersion: env.HARNESS_TERMS_VERSION || 'local-draft',
+      privacyVersion: env.HARNESS_PRIVACY_VERSION || 'local-draft',
+      consentVersion: STORAGE_CONSENT_VERSION,
+      exp: now + 3600,
+    });
+    return authJson({ ok: true, pendingToken, name, email, redirectTo: '/onboarding' }, 200);
+  }
+
+  if (action === 'complete-register') {
+    if (!canRegister(env)) return jsonError('registration_not_configured', 'Registration is not enabled until approved policy versions, email delivery, or Firebase authentication are configured.', 503);
+    const pendingToken = typeof data.pendingToken === 'string' ? data.pendingToken : '';
+    const secret = pendingSecret(env, isDev);
+    const pending = await openPendingRegistration(secret, pendingToken, now);
+    if (!pending) {
+      return jsonError('registration_expired', 'Your signup session expired or was closed. Please start again.', 401);
+    }
+    let intakeState = createEmptyCase();
+    try {
+      for (const step of getIntakeSteps()) {
+        intakeState = applyIntakeStep(intakeState, step, data.answers as IntakeAnswers);
+      }
+    } catch (err) {
+      return jsonError('invalid_intake', err instanceof Error ? err.message : 'Complete all four intake steps before continuing.', 422);
+    }
+    const nowIso = new Date(now * 1000).toISOString();
+    intakeState.consent = true;
+    intakeState.revision = 1;
+    intakeState.updatedAt = nowIso;
+
+    if (fbConfig) {
+      const existingLocal = await env.DB.prepare('SELECT user_id FROM password_accounts WHERE email=?').bind(pending.email).first<{ user_id: string }>();
+      if (existingLocal) {
+        return jsonError('email_exists', 'This email is already registered. Try logging in or resetting your password.', 409);
+      }
+      try {
+        const fbUser = await firebaseSignUp(fbConfig, pending.email, pending.password);
+        await firebaseSendEmailVerification(fbConfig, fbUser.idToken);
+        const userId = `password:${fbUser.localId}`;
+        const hash = firebaseAccountHash(fbUser.localId);
+        try {
+          await env.DB.prepare('INSERT INTO password_accounts (user_id,name,email,password_hash,verified_at,terms_accepted_at,terms_version,privacy_version,created_at) VALUES (?,?,?,?,NULL,?,?,?,?)')
+            .bind(userId, pending.name, pending.email, hash, now, pending.termsVersion, pending.privacyVersion, now).run();
+        } catch {
+          return jsonError('email_exists', 'This email is already registered. Try logging in or resetting your password.', 409);
+        }
+        await acceptAccountConsent(env.DB, userId, 'email-signup', nowIso);
+        await env.DB.batch([
+          env.DB.prepare('INSERT INTO cases (owner_id, case_id, revision, state_json, updated_at) VALUES (?, ?, ?, ?, ?)').bind(userId, intakeState.id, intakeState.revision, JSON.stringify(intakeState), nowIso),
+          env.DB.prepare('INSERT OR REPLACE INTO account_intake_entries (owner_id, first_seen_at, first_shown_at, flow_version, core_completed_at, evidence_completed_at) VALUES (?, ?, ?, 2, ?, NULL)').bind(userId, nowIso, nowIso, nowIso),
+        ]);
+        return authJson({ ok: true, message: 'Check your email for a verification link from Firebase.' }, 202);
+      } catch (err) {
+        if (err instanceof FirebaseAuthError) return jsonError(err.code, err.message, err.status);
+        return jsonError('registration_failed', 'Registration failed. Please try again.', 500);
+      }
+    }
+
+    const id = `password:${crypto.randomUUID()}`, hash = await passwordDigest(pending.password);
+    try {
+      await env.DB.prepare('INSERT INTO password_accounts (user_id,name,email,password_hash,verified_at,terms_accepted_at,terms_version,privacy_version,created_at) VALUES (?,?,?,?,NULL,?,?,?,?)')
+        .bind(id, pending.name, pending.email, hash, now, pending.termsVersion, pending.privacyVersion, now).run();
+    } catch {
+      return jsonError('registration_unavailable', 'This address may already have an account. Try logging in or resetting the password.', 409);
+    }
+    await acceptAccountConsent(env.DB, id, 'email-signup', nowIso);
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO cases (owner_id, case_id, revision, state_json, updated_at) VALUES (?, ?, ?, ?, ?)').bind(id, intakeState.id, intakeState.revision, JSON.stringify(intakeState), nowIso),
+      env.DB.prepare('INSERT OR REPLACE INTO account_intake_entries (owner_id, first_seen_at, first_shown_at, flow_version, core_completed_at, evidence_completed_at) VALUES (?, ?, ?, 2, ?, NULL)').bind(id, nowIso, nowIso, nowIso),
+    ]);
+    const token = randomToken(), otp = randomOtp();
+    const tokenDigest = await tokenHash(token), otpDigest = await tokenHash(`otp:${otp}`);
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO email_challenges (token_hash,user_id,purpose,expires_at,created_at) VALUES (?,?,?,?,?)').bind(tokenDigest, id, 'verify', now + VERIFY_TTL, now),
+      env.DB.prepare('INSERT INTO email_challenges (token_hash,user_id,purpose,expires_at,created_at) VALUES (?,?,?,?,?)').bind(otpDigest, id, 'verify', now + VERIFY_TTL, now)
+    ]);
+    const verificationUrl = new URL(`/api/auth/email/verify?token=${token}`, request.url).toString();
+    try {
+      await sendMail(env, pending.email, 'Verify your Harness Law account', `Your verification code is: ${otp}\n\nOpen this link within 10 minutes: ${verificationUrl}`);
+    } catch {
+      return jsonError('email_delivery_unavailable', 'Account created but verification email could not be delivered. Use resend verification after setting up email delivery.', 503);
+    }
+    return authJson({ ok: true, message: 'Check your email for a verification code or link.', ...(testLinkEnabled(env) ? { testOnlyLink: verificationUrl, testOnlyOtp: otp } : {}) }, 202);
   }
 
   if (action === 'register') {
@@ -382,7 +544,12 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
           const headers = new Headers();
           headers.append('Set-Cookie', authCookie(sessionCookie(secure), token, sessionTtl, secure));
           headers.append('Set-Cookie', authCookie(cookieNames(secure).provider, 'password', rememberMe ? 30 * 86400 : 400 * 24 * 60 * 60, secure));
-          return authJson({ ok: true, redirectTo: '/onboarding' }, 200, headers);
+          let redirectTo = '/onboarding';
+          try {
+            const attorney = await env.DB.prepare('SELECT status FROM attorneys WHERE user_id=?').bind(userId).first<{ status: string }>();
+            if (attorney?.status === 'active') redirectTo = '/attorney';
+          } catch { /* Older test schemas without attorneys table fall back to /onboarding. */ }
+          return authJson({ ok: true, redirectTo }, 200, headers);
         } catch (err) {
           if (err instanceof FirebaseAuthError) return jsonError(err.code, err.message, err.status);
           return jsonError('login_failed', 'Email or password is incorrect.', 401);
@@ -399,7 +566,12 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     const headers = new Headers();
     headers.append('Set-Cookie', authCookie(sessionCookie(secure), token, sessionTtl, secure));
     headers.append('Set-Cookie', authCookie(cookieNames(secure).provider, 'password', rememberMe ? 30 * 86400 : 400 * 24 * 60 * 60, secure));
-    return authJson({ ok: true, redirectTo: '/onboarding' }, 200, headers);
+    let redirectTo = '/onboarding';
+    try {
+      const attorney = await env.DB.prepare('SELECT status FROM attorneys WHERE user_id=?').bind(account.user_id).first<{ status: string }>();
+      if (attorney?.status === 'active') redirectTo = '/attorney';
+    } catch { /* Older test schemas without attorneys table fall back to /onboarding. */ }
+    return authJson({ ok: true, redirectTo }, 200, headers);
   }
 
   if (action === 'resend' || action === 'forgot') {
@@ -409,7 +581,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     }
     if ((!account || isFirebaseAccount(account)) && fbConfig) {
       if (action === 'forgot') {
-        try { await firebaseSendPasswordReset(fbConfig, email); } catch {}
+        try { await firebaseSendPasswordReset(fbConfig, email); } catch { }
         return authJson({ ok: true, message: GENERIC }, 202);
       }
       const password = typeof data.password === 'string' ? data.password : '';
@@ -481,8 +653,8 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
           return jsonError('auth_unavailable', 'Password reset is temporarily unavailable. Please try again.', 503);
         }
       }
-  
-        return jsonError('invalid_token', 'Reset link is invalid or expired.', 400);
+
+      return jsonError('invalid_token', 'Reset link is invalid or expired.', 400);
     }
     await env.DB.batch([
       env.DB.prepare('UPDATE password_accounts SET password_hash=? WHERE user_id=?').bind(await passwordDigest(password), row.user_id),
@@ -492,7 +664,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     try {
       const account = await env.DB.prepare('SELECT email FROM password_accounts WHERE user_id=?').bind(row.user_id).first<{ email: string }>();
       if (account) await sendMail(env, account.email, 'Your Harness Law password changed', 'Your password was changed. If this was not you, contact support.');
-    } catch {}
+    } catch { }
     return authJson({ ok: true, message: 'Password updated. Log in with your new password.', redirectTo: '/signin?passwordReset=1' });
   }
 
@@ -553,7 +725,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
     ]);
     try {
       await sendMail(env, account.email, 'Your Harness Law password changed', 'Your password was changed. If this was not you, use Forgot password to secure your account.');
-    } catch {}
+    } catch { }
     return authJson({ ok: true, redirectTo: '/signin?passwordChanged=1' });
   }
 
@@ -645,7 +817,7 @@ export async function handlePasswordAuth(request: Request, env: PasswordAuthEnv,
       }
       statements.push(env.DB.prepare('DELETE FROM password_accounts WHERE user_id=?').bind(actorId));
       await env.DB.batch(statements);
-      try { await env.DB.prepare('DELETE FROM connected_drives WHERE user_id=?').bind(actorId).run(); } catch {}
+      try { await env.DB.prepare('DELETE FROM connected_drives WHERE user_id=?').bind(actorId).run(); } catch { }
       const headers = new Headers();
       headers.append('Set-Cookie', `${sessionCookie(secure)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`);
       headers.append('Set-Cookie', `${cookieNames(secure).provider}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`);

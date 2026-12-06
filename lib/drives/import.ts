@@ -1,5 +1,6 @@
 import { MAX_FILE_BYTES, safeFilename } from '../validation.ts';
-import { assertWithinRoot, downloadItem, DriveError } from './providers.ts';
+import { providerConfig } from './config.ts';
+import { assertWithinRoot, downloadItem, DriveError, getItem } from './providers.ts';
 import { authorizedConnection, connectionFailure, DriveConflictError, driveBody, driveOwner, type DriveDependencies } from './service.ts';
 import type { DriveConnection } from './repository.ts';
 import { validItemId } from './security.ts';
@@ -28,11 +29,16 @@ export async function handleDriveImport(request: Request, deps: DriveImportDepen
       throw new DriveConflictError('This connection folder was removed. Connect a new location before importing.', state, 'folder_missing');
     }
     if (!state.consent) throw new DriveError('Confirm permission to store your evidence before importing.', 422, 'consent_required');
-    const file = await assertWithinRoot(row.provider, tokens.accessToken, input.fileId, row.root_id, row.drive_id, deps.fetch);
+    const isDriveFileMode = row.provider === 'google_drive' && !!providerConfig(deps.env, 'google_drive')?.scope.includes('drive.file');
+    const file = isDriveFileMode
+      ? await getItem(row.provider, tokens.accessToken, input.fileId, null, deps.fetch)
+      : await assertWithinRoot(row.provider, tokens.accessToken, input.fileId, row.root_id, row.drive_id, deps.fetch);
     const download = await downloadItem(row.provider, tokens.accessToken, file, MAX_FILE_BYTES, deps.fetch);
     // Recheck after the download: a moved file or disconnected location cannot
     // use stale browser selection to escape the connection's saved boundary.
-    await assertWithinRoot(row.provider, tokens.accessToken, file.id, row.root_id, row.drive_id, deps.fetch);
+    if (!isDriveFileMode) {
+      await assertWithinRoot(row.provider, tokens.accessToken, file.id, row.root_id, row.drive_id, deps.fetch);
+    }
     const current = await deps.repository.get(userId, row.id);
     if (!current || current.status !== 'connected' || current.root_id !== row.root_id || current.case_id !== row.case_id || current.evidence_folder_id !== row.evidence_folder_id) {
       throw new DriveConflictError('This connection changed. Reopen it before importing.', await deps.repository.caseRead(userId), 'connection_changed');

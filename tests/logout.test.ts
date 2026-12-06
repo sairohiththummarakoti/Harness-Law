@@ -8,7 +8,7 @@ import { handleAppLogout } from '../lib/auth/logout.ts';
 import { challengeCookieName, cookieNames, randomToken, tokenHash } from '../lib/auth/runtime.ts';
 
 const origin = 'https://harnesslaw.test';
-const hostedLogout = '/signout-with-chatgpt?return_to=%2Fsignin';
+const hostedLogout = '/signin';
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   for (const file of ['0002_google_signin.sql', '0006_password_accounts.sql']) {

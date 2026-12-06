@@ -1,6 +1,9 @@
 import { FileCheck2, FolderOpen, ListChecks, PencilLine, UserRound, Waypoints } from "lucide-react";
 import { PublicProductPage, ProductCallout, ProductSection } from "@/components/public-product-page";
 import { publicPageMetadata } from "@/lib/seo";
+import { getAppUser } from "../auth";
+
+export const dynamic = "force-dynamic";
 
 export const metadata = publicPageMetadata({
   title: "How EB-1A Case Preparation Works | Harness Law",
@@ -8,8 +11,9 @@ export const metadata = publicPageMetadata({
   path: "/how-it-works",
 });
 
-export default function HowItWorksPage() {
-  return <PublicProductPage activePage="how-it-works" eyebrow="HOW HARNESS LAW WORKS" title="Your EB-1A preparation." accent="A clear place to begin." intro="Bring your background, documents, and working draft into one preparation workspace. Harness Law helps you organize the work, keep your sources close, and return to the details that need your attention.">
+export default async function HowItWorksPage() {
+  const user = await getAppUser();
+  return <PublicProductPage signedIn={!!user} activePage="how-it-works" eyebrow="HOW HARNESS LAW WORKS" title="Your EB-1A preparation." accent="A clear place to begin." intro="Bring your background, documents, and working draft into one preparation workspace. Harness Law helps you organize the work, keep your sources close, and return to the details that need your attention.">
     <ProductSection title="Start with a guided intake" icon={UserRound}>
       <p>Complete four required steps: your profile, countries, address, and professional field. Your answers carry into your profile so you do not need to enter them again. You can revisit your intake from Overview without starting a new case.</p>
     </ProductSection>

@@ -62,7 +62,7 @@ test('S3 signs private requests, pins version IDs, verifies reads and reconciles
   const headers = new Headers(calls[0].init.headers);
   assert.match(headers.get('Authorization')!, /^AWS4-HMAC-SHA256 Credential=TEST\/20261122\/us-east-1\/s3\/aws4_request/);
   assert.equal(headers.get('If-None-Match'), '*'); assert.equal(headers.get('x-amz-content-sha256'), digest);
-  assert.equal(calls[0].init.redirect, 'error'); assert.equal((await store.put(saved.key, pdf, 'application/pdf')).version, saved.version);
+  assert.equal(calls[0].init.redirect, 'manual'); assert.equal((await store.put(saved.key, pdf, 'application/pdf')).version, saved.version);
   await assert.rejects(store.get(saved.key, 'old-version'), errorCode('object_version_mismatch'));
   await assert.rejects(store.put('../unsafe', pdf, 'application/pdf'), errorCode('invalid_object_key'));
 });

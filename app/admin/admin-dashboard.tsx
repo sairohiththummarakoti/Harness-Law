@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Activity, BarChart3, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, Eye, Globe2, LayoutDashboard, Loader2, LockKeyhole, MapPin, Monitor, RefreshCw, Search, ShieldCheck, UserPlus, UsersRound, AlertCircle } from "lucide-react";
+import { Activity, BarChart3, BriefcaseBusiness, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, Eye, Globe2, LayoutDashboard, Loader2, LockKeyhole, Mail, MapPin, Monitor, RefreshCw, Scale, Search, ShieldCheck, UserPlus, UsersRound, AlertCircle } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import type { AdminOverview, AnalyticsBreakdown, AnalyticsRange } from "@/lib/admin/analytics-types";
+import type { AdminAttorneySummary, AdminUserCaseSummary } from "@/lib/admin/attorneys";
 import styles from "./admin.module.css";
 
 type Viewer = { userId: string; email: string; displayName: string; role: "owner" | "admin" };
@@ -11,7 +12,7 @@ type Member = { userId: string; email: string; displayName: string; provider: st
 type AuditEntry = { id: string; action: string; actorEmail: string; targetEmail: string; createdAt: number };
 type AccessData = { members: Member[]; audit: AuditEntry[] };
 type PendingAction = { action: "grant" | "revoke"; userId: string; email: string; displayName: string; provider: string };
-type Tab = "overview" | "users" | "access";
+type Tab = "overview" | "cases" | "attorneys" | "users" | "access";
 
 const count = (value: number) => new Intl.NumberFormat("en-US").format(value);
 const dateTime = (value: number | null) => value && Number.isFinite(value) ? new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Not available";
@@ -76,6 +77,15 @@ export default function AdminDashboard({ viewer }: { viewer: Viewer }) {
   const [mutating, setMutating] = useState(false);
   const [mutationError, setMutationError] = useState("");
   const [message, setMessage] = useState("");
+  const [caseUsers, setCaseUsers] = useState<AdminUserCaseSummary[]>([]);
+  const [attorneys, setAttorneys] = useState<AdminAttorneySummary[]>([]);
+  const [opsLoading, setOpsLoading] = useState(true);
+  const [opsError, setOpsError] = useState("");
+  const [caseSearch, setCaseSearch] = useState("");
+  const [attorneyName, setAttorneyName] = useState("");
+  const [attorneyEmail, setAttorneyEmail] = useState("");
+  const [inviteLink, setInviteLink] = useState("");
+  const [assignSelections, setAssignSelections] = useState<Record<string, string>>({});
   const searchInput = useRef<HTMLInputElement>(null);
   const confirmHeading = useRef<HTMLHeadingElement>(null);
   const isOwner = viewer.role === "owner" && (!data || data.viewer.role === "owner");
@@ -104,11 +114,27 @@ export default function AdminDashboard({ viewer }: { viewer: Viewer }) {
     return () => controller.abort();
   }, [refresh, viewer.userId, viewer.role]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setOpsLoading(true); setOpsError("");
+    fetch("/api/admin/assignments", { signal: controller.signal, cache: "no-store", headers: { "X-Harness-Account": viewer.userId } })
+      .then(response => readResponse<{ users: AdminUserCaseSummary[]; attorneys: AdminAttorneySummary[] }>(response))
+      .then(value => {
+        if (!controller.signal.aborted) {
+          setCaseUsers(value.users);
+          setAttorneys(value.attorneys);
+        }
+      })
+      .catch(cause => { if (!controller.signal.aborted) setOpsError(cause instanceof Error ? cause.message : "Cases and attorneys could not be loaded."); })
+      .finally(() => { if (!controller.signal.aborted) setOpsLoading(false); });
+    return () => controller.abort();
+  }, [refresh, viewer.userId]);
+
   useEffect(() => { if (pending) confirmHeading.current?.focus(); }, [pending]);
 
   function changeTab(next: Tab) { setTab(next); setPending(null); setMutationError(""); setMessage(""); }
   function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
-    const tabs: Tab[] = isOwner ? ["overview", "users", "access"] : ["overview", "users"];
+    const tabs: Tab[] = isOwner ? ["overview", "cases", "attorneys", "users", "access"] : ["overview", "cases", "attorneys", "users"];
     const current = tabs.indexOf(tab);
     const next = event.key === "ArrowRight" ? tabs[(current + 1) % tabs.length] : event.key === "ArrowLeft" ? tabs[(current - 1 + tabs.length) % tabs.length] : event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[tabs.length - 1] : null;
     if (!next) return;
@@ -128,12 +154,94 @@ export default function AdminDashboard({ viewer }: { viewer: Viewer }) {
   }
   function searchUsers(event: FormEvent) { event.preventDefault(); setSearch(query.trim()); setPage(1); }
   function findUser() { changeTab("users"); requestAnimationFrame(() => searchInput.current?.focus()); }
+  async function inviteAttorneySubmit(event: FormEvent) {
+    event.preventDefault();
+    if (mutating) return;
+    setMutating(true); setMutationError(""); setMessage(""); setInviteLink("");
+    try {
+      const result = await readResponse<{ attorneys: AdminAttorneySummary[]; emailDelivered?: boolean; inviteUrl?: string; testOnlyLink?: string }>(await fetch("/api/admin/attorneys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Harness-Account": viewer.userId },
+        body: JSON.stringify({ name: attorneyName, email: attorneyEmail }),
+      }));
+      setAttorneys(result.attorneys);
+      if (result.emailDelivered === false && result.inviteUrl) {
+        setMessage(`Attorney saved for ${attorneyEmail.trim().toLowerCase()}, but email delivery is not configured for external addresses. Share this one-time registration link directly:`);
+        setInviteLink(result.inviteUrl);
+      } else {
+        setMessage(`Registration and verification link sent to ${attorneyEmail.trim().toLowerCase()}.`);
+        if (result.testOnlyLink) setInviteLink(result.testOnlyLink);
+      }
+      setAttorneyName(""); setAttorneyEmail("");
+    } catch (cause) {
+      setMutationError(cause instanceof Error ? cause.message : "Could not invite attorney.");
+    } finally { setMutating(false); }
+  }
+  async function updateAttorney(attorneyId: string, action: "resend" | "suspend" | "reactivate") {
+    if (mutating) return;
+    setMutating(true); setMutationError(""); setMessage(""); setInviteLink("");
+    try {
+      const result = await readResponse<{ attorneys: AdminAttorneySummary[]; emailDelivered?: boolean; inviteUrl?: string; testOnlyLink?: string }>(await fetch("/api/admin/attorneys", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-Harness-Account": viewer.userId },
+        body: JSON.stringify({ attorneyId, action }),
+      }));
+      setAttorneys(result.attorneys);
+      if (result.emailDelivered === false && result.inviteUrl) {
+        setInviteLink(result.inviteUrl);
+        setMessage("Invitation regenerated, but email delivery failed. Share the one-time registration link below directly.");
+      } else {
+        if (result.testOnlyLink) setInviteLink(result.testOnlyLink);
+        setMessage(action === "resend" ? "Invitation link resent." : action === "suspend" ? "Attorney suspended." : "Attorney reactivated.");
+      }
+    } catch (cause) {
+      setMutationError(cause instanceof Error ? cause.message : "Could not update attorney.");
+    } finally { setMutating(false); }
+  }
+  async function assignCase(userRow: AdminUserCaseSummary) {
+    if (mutating || !userRow.caseId) return;
+    const attorneyId = assignSelections[userRow.caseId] ?? userRow.assignedAttorneyId ?? "";
+    if (!attorneyId) { setMutationError("Choose an active attorney to assign."); return; }
+    setMutating(true); setMutationError(""); setMessage("");
+    try {
+      const result = await readResponse<{ users: AdminUserCaseSummary[]; attorneys: AdminAttorneySummary[] }>(await fetch("/api/admin/assignments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Harness-Account": viewer.userId },
+        body: JSON.stringify({ ownerId: userRow.userId, caseId: userRow.caseId, attorneyId }),
+      }));
+      setCaseUsers(result.users);
+      setAttorneys(result.attorneys);
+      setMessage(`Case assigned for ${userRow.name}.`);
+    } catch (cause) {
+      setMutationError(cause instanceof Error ? cause.message : "Could not assign case.");
+    } finally { setMutating(false); }
+  }
+  async function unassignCase(userRow: AdminUserCaseSummary) {
+    if (mutating || !userRow.caseId) return;
+    setMutating(true); setMutationError(""); setMessage("");
+    try {
+      const params = new URLSearchParams({ caseId: userRow.caseId, ownerId: userRow.userId });
+      const result = await readResponse<{ users: AdminUserCaseSummary[]; attorneys: AdminAttorneySummary[] }>(await fetch(`/api/admin/assignments?${params}`, {
+        method: "DELETE",
+        headers: { "X-Harness-Account": viewer.userId },
+      }));
+      setCaseUsers(result.users);
+      setAttorneys(result.attorneys);
+      setMessage(`Case unassigned for ${userRow.name}.`);
+    } catch (cause) {
+      setMutationError(cause instanceof Error ? cause.message : "Could not unassign case.");
+    } finally { setMutating(false); }
+  }
+  const activeAttorneys = attorneys.filter(a => a.status === "active");
+  const filteredCaseUsers = caseSearch.trim()
+    ? caseUsers.filter(u => `${u.name} ${u.email} ${u.field ?? ""} ${u.assignedAttorneyName ?? ""}`.toLowerCase().includes(caseSearch.trim().toLowerCase()))
+    : caseUsers;
   const initials = viewer.displayName.trim().split(/\s+/).map(part => part[0]).slice(0, 2).join("").toUpperCase() || "A";
   const totalPages = data ? Math.max(1, Math.ceil(data.users.total / data.users.pageSize)) : 1;
   const knownMembers = new Set(access?.members.map(member => member.userId) ?? []);
 
   return <div className={styles.portal}>
-    <header className={styles.header}><div className={styles.headerTop}><a href="/workspace" className={styles.brand} aria-label="Harness Law workspace"><BrandLogo inverse /></a><div className={styles.headerActions}><div className={styles.identity}><span className={styles.avatar} aria-hidden="true">{initials}</span><span className={styles.identityText}><strong>{viewer.displayName}</strong><small>{isOwner ? "Site owner" : "Administrator"}</small></span></div><a className={styles.backLink} href="/workspace"><LayoutDashboard size={16} aria-hidden="true" />My workspace</a></div></div><div className={styles.headerIntro}><div><span className={styles.eyebrow}>ADMIN PORTAL</span><h1>A clearer view of your site.</h1><p>Understand your audience, follow activity, and manage who has access.</p></div><span className={styles.accessBadge}><LockKeyhole size={14} aria-hidden="true" />Restricted access</span></div><div className={styles.tabs} role="tablist" aria-label="Admin portal sections" onKeyDown={navigateTabs}><button id="admin-overview-tab" type="button" role="tab" tabIndex={tab === "overview" ? 0 : -1} aria-selected={tab === "overview"} aria-controls="admin-panel" onClick={() => changeTab("overview")}><BarChart3 size={17} aria-hidden="true" />Overview</button><button id="admin-users-tab" type="button" role="tab" tabIndex={tab === "users" ? 0 : -1} aria-selected={tab === "users"} aria-controls="admin-panel" onClick={() => changeTab("users")}><UsersRound size={17} aria-hidden="true" />Users</button>{isOwner && <button id="admin-access-tab" type="button" role="tab" tabIndex={tab === "access" ? 0 : -1} aria-selected={tab === "access"} aria-controls="admin-panel" onClick={() => changeTab("access")}><ShieldCheck size={17} aria-hidden="true" />Access</button>}</div></header>
+    <header className={styles.header}><div className={styles.headerTop}><a href="/workspace" className={styles.brand} aria-label="Harness Law workspace"><BrandLogo inverse /></a><div className={styles.headerActions}><div className={styles.identity}><span className={styles.avatar} aria-hidden="true">{initials}</span><span className={styles.identityText}><strong>{viewer.displayName}</strong><small>{isOwner ? "Site owner" : "Administrator"}</small></span></div><a className={styles.backLink} href="/workspace"><LayoutDashboard size={16} aria-hidden="true" />My workspace</a></div></div><div className={styles.headerIntro}><div><span className={styles.eyebrow}>ADMIN CONSOLE</span><h1>Operations, case routing &amp; oversight.</h1><p>Review applicant summaries, onboard attorneys, and assign cases.</p></div><span className={styles.accessBadge}><LockKeyhole size={14} aria-hidden="true" />Admin access</span></div><div className={styles.tabs} role="tablist" aria-label="Admin portal sections" onKeyDown={navigateTabs}><button id="admin-overview-tab" type="button" role="tab" tabIndex={tab === "overview" ? 0 : -1} aria-selected={tab === "overview"} aria-controls="admin-panel" onClick={() => changeTab("overview")}><BarChart3 size={17} aria-hidden="true" />Overview</button><button id="admin-cases-tab" type="button" role="tab" tabIndex={tab === "cases" ? 0 : -1} aria-selected={tab === "cases"} aria-controls="admin-panel" onClick={() => changeTab("cases")}><BriefcaseBusiness size={17} aria-hidden="true" />Users &amp; Cases</button><button id="admin-attorneys-tab" type="button" role="tab" tabIndex={tab === "attorneys" ? 0 : -1} aria-selected={tab === "attorneys"} aria-controls="admin-panel" onClick={() => changeTab("attorneys")}><Scale size={17} aria-hidden="true" />Attorneys</button><button id="admin-users-tab" type="button" role="tab" tabIndex={tab === "users" ? 0 : -1} aria-selected={tab === "users"} aria-controls="admin-panel" onClick={() => changeTab("users")}><UsersRound size={17} aria-hidden="true" />Directory</button>{isOwner && <button id="admin-access-tab" type="button" role="tab" tabIndex={tab === "access" ? 0 : -1} aria-selected={tab === "access"} aria-controls="admin-panel" onClick={() => changeTab("access")}><ShieldCheck size={17} aria-hidden="true" />Access</button>}</div></header>
     <main className={styles.main}>
       <div className={styles.toolbar}><div className={styles.toolbarStart}><label htmlFor="admin-range">Reporting period</label><span className={styles.selectWrap}><select id="admin-range" value={days} onChange={event => { setDays(Number(event.target.value) as AnalyticsRange); setPage(1); }}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select><ChevronDown size={15} aria-hidden="true" /></span></div><div className={styles.toolbarEnd}><span className={styles.freshness}>{data ? `Updated ${new Date(data.generatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : "Live site data"}</span><button type="button" className={styles.button} disabled={loading || mutating} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={15} className={loading ? styles.spin : undefined} aria-hidden="true" />Refresh</button></div></div>
       {error && <div className={`${styles.notice} ${styles.noticeError}`} role="alert"><AlertCircle size={20} aria-hidden="true" /><div><strong>Unable to load the portal</strong><p>{error}</p><button className={styles.button} onClick={() => setRefresh(value => value + 1)}>Try again</button> <a className={styles.button} href="/signin">Sign in</a></div></div>}
@@ -156,6 +264,27 @@ export default function AdminDashboard({ viewer }: { viewer: Viewer }) {
           <div className={styles.grid}><section className={styles.panel}><div className={styles.panelHeader}><div><h2>Activity over time</h2><p>Page views and signed-in users, day by day.</p></div><Activity size={20} aria-hidden="true" /></div><div className={styles.panelBody}><Trend data={data.trend} /></div></section><section className={styles.panel}><div className={styles.panelHeader}><div><h2>Where people sign in from</h2><p>Approximate location of signed-in sessions.</p></div><MapPin size={20} aria-hidden="true" /></div><div className={styles.panelBody}><Breakdown items={data.locations.map(item => ({ label: locationText(item), count: item.count }))} emptyText="Locations will appear after signed-in activity is recorded." /><p className={styles.smallNote}>Locations come from the hosting network. VPNs and network routing can affect accuracy; unavailable locations are shown as Unknown.</p></div></section></div>
           <div className={styles.thirds}><section className={styles.panel}><div className={styles.panelHeader}><div><h2>Popular pages</h2><p>Page views in this period.</p></div><LayoutDashboard size={19} aria-hidden="true" /></div><div className={styles.panelBody}><Breakdown items={data.pages} transform={pageName} emptyText="Page activity will appear here." /></div></section><section className={styles.panel}><div className={styles.panelHeader}><div><h2>Devices & browsers</h2><p>How visitors connect.</p></div><Monitor size={19} aria-hidden="true" /></div><div className={styles.panelBody}><Breakdown items={data.devices} emptyText="Device information will appear with site activity." />{data.browsers.length > 0 && <p className={styles.smallNote}>{data.browsers.slice(0, 4).map(item => `${item.label}: ${count(item.count)}`).join(" · ")}</p>}</div></section><section className={styles.panel}><div className={styles.panelHeader}><div><h2>Traffic sources</h2><p>Referring domains for page views.</p></div><Globe2 size={19} aria-hidden="true" /></div><div className={styles.panelBody}><Breakdown items={data.referrers} transform={label => label === "direct" || !label ? "Direct / unknown" : label} emptyText="Referring domains will appear as traffic arrives." /><p className={styles.smallNote}>Only the domain is recorded; URL paths and query strings are excluded.</p></div></section></div>
           <section className={styles.panel}><div className={styles.panelHeader}><div><h2>Recent signed-in sessions</h2><p>A new session starts after at least 30 minutes without observed activity.</p></div><Clock3 size={20} aria-hidden="true" /></div>{data.sessions.length ? <div className={styles.tableWrap}><table className={styles.table}><caption className={styles.srOnly}>Recent signed-in sessions during the selected period</caption><thead><tr><th scope="col">User</th><th scope="col">Started</th><th scope="col">Approximate location</th><th scope="col">Device</th><th scope="col">Sign-in provider</th></tr></thead><tbody>{data.sessions.map(session => <tr key={session.id}><td className={styles.userCell}><strong>{session.displayName}</strong><small>{session.email}</small></td><td className={styles.nowrap}>{dateTime(session.createdAt)}</td><td>{locationText(session)}</td><td>{session.device}<small>{session.browser}</small></td><td>{providerName(session.provider)}</td></tr>)}</tbody></table></div> : <Empty title="No signed-in sessions in this period">Authenticated activity will be listed here as people use their workspaces.</Empty>}</section>
+        </>}
+        {tab === "cases" && <>
+          <div className={styles.sectionHeading}><div><h2>User summaries &amp; case assignments</h2><p>Summary of each applicant’s progress and the attorney assigned to review their case.</p></div><span className={styles.pill}>{count(filteredCaseUsers.length)} users</span></div>
+          <div className={styles.search}><div className={styles.searchField}><Search size={17} aria-hidden="true" /><label className={styles.srOnly} htmlFor="admin-case-search">Filter users or fields</label><input id="admin-case-search" type="search" value={caseSearch} onChange={event => setCaseSearch(event.target.value)} placeholder="Filter by applicant name, email, field, or attorney" /></div></div>
+          {opsError && <div className={`${styles.notice} ${styles.noticeError}`} role="alert"><AlertCircle size={18} aria-hidden="true" /><p>{opsError}</p></div>}
+          {mutationError && <div className={`${styles.notice} ${styles.noticeError}`} role="alert"><AlertCircle size={18} aria-hidden="true" /><p>{mutationError}</p></div>}
+          <section className={styles.panel}>{opsLoading && !caseUsers.length ? <div className={styles.loading}><Loader2 size={20} className={styles.spin} />Loading user case summaries…</div> : filteredCaseUsers.length ? <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th scope="col">Applicant</th><th scope="col">Case summary</th><th scope="col">Progress</th><th scope="col">Assigned attorney</th><th scope="col">Assign</th></tr></thead><tbody>{filteredCaseUsers.map(u => <tr key={u.userId}><td className={styles.userCell}><strong>{u.name}</strong><small>{u.email}</small><small>{providerName(u.provider)}</small></td><td>{u.caseId ? <><strong>{u.visaType || "EB-1A"}</strong><small>{u.field || "Field not set"}</small></> : <span className={styles.smallNote}>No case yet</span>}</td><td>{u.caseId ? <><span className={`${styles.pill} ${u.intakeComplete ? styles.badgeActive : ""}`}>{u.intakeComplete ? "Intake complete" : "Intake pending"}</span><small>{u.criteriaCount} criteria · {u.evidenceCount} files</small></> : "—"}</td><td>{u.assignedAttorneyName ? <><strong>{u.assignedAttorneyName}</strong><small>{u.assignedAttorneyEmail}</small></> : <span className={styles.smallNote}>Unassigned</span>}</td><td>{u.caseId ? <div className={styles.inlineRow}><select aria-label={`Assign attorney for ${u.name}`} className={styles.button} value={assignSelections[u.caseId] ?? u.assignedAttorneyId ?? ""} onChange={e => setAssignSelections(prev => ({ ...prev, [u.caseId!]: e.target.value }))}><option value="">Select attorney…</option>{activeAttorneys.map(a => <option key={a.id} value={a.id}>{a.name} ({a.assignedCount} cases)</option>)}</select><button type="button" className={`${styles.button} ${styles.primary}`} disabled={mutating || !activeAttorneys.length} onClick={() => void assignCase(u)}>Assign</button>{u.assignedAttorneyId && <button type="button" className={`${styles.button} ${styles.danger}`} disabled={mutating} onClick={() => void unassignCase(u)}>Unassign</button>}</div> : <span className={styles.smallNote}>Awaiting case</span>}</td></tr>)}</tbody></table></div> : <Empty title="No matching users">Users and their cases will appear here.</Empty>}</section>
+        </>}
+        {tab === "attorneys" && <>
+          <div className={styles.sectionHeading}><div><h2>Attorney roster &amp; invitations</h2><p>Add an attorney by name and email to send them a single-use registration and verification link.</p></div><span className={styles.pill}>{count(attorneys.length)} attorneys</span></div>
+          {mutationError && <div className={`${styles.notice} ${styles.noticeError}`} role="alert"><AlertCircle size={18} aria-hidden="true" /><p>{mutationError}</p></div>}
+          {inviteLink && <div className={styles.notice}><Mail size={18} aria-hidden="true" /><div><strong>Local verification &amp; registration link</strong><p><a href={inviteLink}>{inviteLink}</a></p></div></div>}
+          <section className={styles.panel}>
+            <div className={styles.panelHeader}><div><h2>Invite new attorney</h2><p>The attorney receives an email link to verify their address and set their password.</p></div><UserPlus size={20} aria-hidden="true" /></div>
+            <form className={styles.inviteForm} onSubmit={e => void inviteAttorneySubmit(e)}>
+              <label className={styles.field}>Full name<input required maxLength={200} value={attorneyName} onChange={e => setAttorneyName(e.target.value)} placeholder="e.g. Jordan Patel, Esq." disabled={mutating} /></label>
+              <label className={styles.field}>Email address<input type="email" required maxLength={254} value={attorneyEmail} onChange={e => setAttorneyEmail(e.target.value)} placeholder="attorney@firm.com" disabled={mutating} /></label>
+              <button type="submit" className={`${styles.button} ${styles.primary}`} disabled={mutating}>{mutating ? "Sending…" : "Send invite link"}</button>
+            </form>
+          </section>
+          <section className={styles.panel} style={{ marginTop: 20 }}>{attorneys.length ? <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th scope="col">Attorney</th><th scope="col">Status</th><th scope="col">Assigned cases</th><th scope="col">Added</th><th scope="col">Actions</th></tr></thead><tbody>{attorneys.map(a => <tr key={a.id}><td className={styles.userCell}><strong>{a.name}</strong><small>{a.email}</small></td><td><span className={`${styles.pill} ${a.status === "active" ? styles.badgeActive : a.status === "invited" ? styles.badgeInvited : styles.badgeSuspended}`}>{a.status}</span></td><td>{a.assignedCount}</td><td className={styles.nowrap}>{dateOnly(a.createdAt * 1000)}</td><td><div className={styles.inlineRow}>{a.status === "invited" && <button type="button" className={styles.button} disabled={mutating} onClick={() => void updateAttorney(a.id, "resend")}>Resend link</button>}{a.status === "active" && <button type="button" className={`${styles.button} ${styles.danger}`} disabled={mutating} onClick={() => void updateAttorney(a.id, "suspend")}>Suspend</button>}{a.status === "suspended" && <button type="button" className={styles.button} disabled={mutating} onClick={() => void updateAttorney(a.id, "reactivate")}>Reactivate</button>}</div></td></tr>)}</tbody></table></div> : <Empty title="No attorneys added yet">Invite an attorney above to start assigning cases.</Empty>}</section>
         </>}
         {tab === "users" && <>
           <div className={styles.sectionHeading}><div><h2>Your user directory</h2><p>Accounts observed on the site since tracking began. Separate sign-in providers may represent separate accounts.</p></div><span className={styles.pill}>{count(data.users.total)} {search ? "matches" : "users"}</span></div>

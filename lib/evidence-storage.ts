@@ -1,6 +1,6 @@
 import { matchesExpectedAccount } from './account-context.ts';
 import { applyAction, type CaseState, type Evidence } from './model.ts';
-import { caseSchema, evidenceSchema, MAX_CASE_BODY, MAX_FILE_BYTES, readLimitedBody, safeFilename, validUploadName } from './validation.ts';
+import { caseSchema, evidenceSchema, MAX_CASE_BODY, MAX_FILE_BYTES, readLimitedBody, safeFilename, validateUploadedFileBytes, validUploadName } from './validation.ts';
 import { evidenceDeletionSelection, type EvidenceDeleteTarget } from './evidence-deletion.ts';
 
 export interface EvidenceObjectRow {
@@ -140,6 +140,8 @@ export async function handleEvidenceUpload(request: Request, deps: EvidenceStora
     if (initialGuard || !state) return initialGuard!;
     if (!state.consent) return error('Uploads are paused. Enable uploads in Workspace settings.', 403, 'consent_required');
     const bytes = await file.arrayBuffer(), contentHash = await sha256(bytes), identity = await uploadIdentity(user.userId, caseId, uploadId);
+    const contentIssue = validateUploadedFileBytes(new Uint8Array(bytes), name);
+    if (contentIssue) return error(contentIssue, 422, 'unsupported_content');
     let row = await deps.repository.readObject(user.userId, caseId, identity.id);
     if (row?.deletedAt) { await cleanDeletedUpload(row, deps); return error('This upload was deleted. Select the file again to create a new upload.', 410, 'file_deleted'); }
     if (row && !matchesUpload(row, name, file.size, contentHash, replacementSourceId)) return conflict('This upload attempt belongs to a different file. Choose the file again.', state, 'upload_id_conflict');
@@ -210,7 +212,10 @@ export async function handleEvidenceUpload(request: Request, deps: EvidenceStora
       return conflict('The file is stored, but your case changed before it could be attached. Review the latest case and retry this file.', latest, latest?.id !== caseId ? 'case_changed' : 'revision_conflict');
     }
     return json({ document: rawDocument, state: final.state, revision: final.state.revision }, 201);
-  } catch { return error('The upload could not be completed. Retry the same file.', 503, 'upload_failed'); }
+  } catch (err) {
+    console.error('[evidence-upload-error]', err instanceof Error ? `${(err as { code?: string }).code || err.name}: ${err.message}` : String(err));
+    return error('The upload could not be completed. Retry the same file.', 503, 'upload_failed');
+  }
 }
 
 export function attachmentDisposition(name: string): string {

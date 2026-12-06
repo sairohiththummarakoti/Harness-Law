@@ -15,7 +15,8 @@ const googleFields = 'id,name,mimeType,size,modifiedTime,parents,driveId,shortcu
 const graphFields = 'id,name,size,folder,file,parentReference,remoteItem,deleted,lastModifiedDateTime';
 
 async function fetchJson(url: string, token: string, fetcher: Fetcher): Promise<Data> {
-  const res = await fetcher(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(12_000) });
+  const res = await fetcher(url, { headers: { Authorization: `Bearer ${token}` }, redirect: 'manual', signal: AbortSignal.timeout(12_000) });
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) throw new DriveError('The cloud provider returned an unexpected redirect.');
   if (res.status === 401) throw new DriveError('Reconnect this drive to continue.', 401, 'drive_reconnect_required');
   if (res.status === 403 || res.status === 404) throw new DriveError('This item is no longer accessible.', 403, 'drive_access_denied');
   if (!res.ok) throw new DriveError('The cloud provider could not complete the request.');
@@ -52,7 +53,16 @@ export async function providerIdentity(provider: DriveProvider, token: string, f
   const data = provider === 'google_drive' ? await fetchJson('https://www.googleapis.com/oauth2/v3/userinfo', token, fetcher) : await fetchJson(`${graphBase}/me?$select=id,displayName,mail,userPrincipalName`, token, fetcher);
   const accountId = provider === 'google_drive' ? data.sub : data.id;
   if (typeof accountId !== 'string' || !accountId || accountId.length > 300) throw new DriveError('The connected account could not be verified.');
-  const root = await getItem(provider, token, 'root', null, fetcher);
+  let root: DriveItem;
+  try {
+    root = await getItem(provider, token, 'root', null, fetcher);
+  } catch (err) {
+    if (provider === 'google_drive' && err instanceof DriveError && err.status === 403) {
+      root = { id: 'root', name: 'Google Drive', isFolder: true, mimeType: 'application/vnd.google-apps.folder', size: 0, modifiedTime: null, parentId: null, driveId: null, shortcut: false };
+    } else {
+      throw err;
+    }
+  }
   if (!root.isFolder || root.shortcut || provider === 'onedrive' && !validItemId(root.driveId)) throw new DriveError('The cloud drive could not be verified.');
   return { accountId, accountLabel: String(data.email || data.mail || data.userPrincipalName || data.displayName || 'Connected account').slice(0, 300), root };
 }
@@ -90,14 +100,26 @@ export async function listChildren(provider: DriveProvider, token: string, folde
   const items = raw.map(object).filter(value => !value.trashed && !value.deleted).map(value => item(provider, value)).filter(value => !value.shortcut && value.parentId === folderId && (provider !== 'onedrive' || value.driveId === driveId));
   return { items, nextPageToken: next };
 }
+export async function listDriveFileItems(token: string, pageToken?: string, fetcher: Fetcher = fetch): Promise<{ items: DriveItem[]; nextPageToken: string | null }> {
+  const query = `trashed = false and mimeType != 'application/vnd.google-apps.folder'`;
+  const url = `${googleBase}?q=${encodeURIComponent(query)}&fields=${encodeURIComponent(`nextPageToken,files(${googleFields})`)}&orderBy=name&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+  const data = await fetchJson(url, token, fetcher);
+  const raw = Array.isArray(data.files) ? data.files : [];
+  const next = typeof data.nextPageToken === 'string' && data.nextPageToken.length <= 4096 ? data.nextPageToken : null;
+  const items = raw.map(object).filter(value => !value.trashed && !value.deleted).map(value => item('google_drive', value)).filter(value => !value.shortcut);
+  return { items, nextPageToken: next };
+}
 export async function exchangeToken(config: ProviderConfig, fields: Record<string, string>, fetcher: Fetcher = fetch): Promise<DriveTokens> {
-  const response = await fetcher(config.tokenUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, ...fields }) });
+  const response = await fetcher(config.tokenUrl, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(12_000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, ...fields }) });
   if (!response.ok) throw new DriveError('Reconnect this drive to continue.', 401, 'drive_reconnect_required');
   const data = object(JSON.parse(new TextDecoder().decode(await readLimitedResponse(response, 64 * 1024))));
   if (typeof data.access_token !== 'string' || !data.access_token || data.access_token.length > 16000 || typeof data.expires_in !== 'number' || !Number.isFinite(data.expires_in) || data.expires_in <= 0) throw new DriveError('The provider returned invalid authorization.');
   const scopes = typeof data.scope === 'string' ? data.scope.toLowerCase().split(/\s+/) : [];
-  const required = config.provider === 'google_drive' ? 'https://www.googleapis.com/auth/drive.readonly' : 'files.read';
-  if (scopes.length && !scopes.some((scope: string) => scope === required || scope === `https://graph.microsoft.com/${required}`)) throw new DriveError('Read-only file access was not granted.', 403, 'drive_scope_missing');
+  const allowedGoogleScopes = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive.readonly'];
+  const hasRequired = config.provider === 'google_drive'
+    ? scopes.some((scope: string) => allowedGoogleScopes.includes(scope))
+    : scopes.some((scope: string) => scope === 'files.read' || scope === 'https://graph.microsoft.com/files.read');
+  if (scopes.length && !hasRequired) throw new DriveError('Drive file access was not granted.', 403, 'drive_scope_missing');
   return { accessToken: data.access_token, refreshToken: typeof data.refresh_token === 'string' && data.refresh_token.length <= 16000 ? data.refresh_token : undefined, expiresAt: Math.floor(Date.now() / 1000) + Math.min(data.expires_in, 86400) };
 }
 export async function downloadItem(provider: DriveProvider, token: string, file: DriveItem, limit: number, fetcher: Fetcher = fetch) {
@@ -112,8 +134,9 @@ export async function downloadItem(provider: DriveProvider, token: string, file:
     // Graph issues short-lived download URLs. Never forward OAuth credentials to them.
     const allowed = target.hostname.endsWith('.sharepoint.com') || target.hostname.endsWith('.1drv.com') || target.hostname.endsWith('.onedrive.com') || target.hostname.endsWith('.files.1drv.com') || target.hostname.endsWith('.storage.live.com');
     if (target.protocol !== 'https:' || target.username || target.password || !allowed) throw new DriveError('The provider returned an unsupported download location.');
-    response = await fetcher(target.href, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
+    response = await fetcher(target.href, { redirect: 'manual', signal: AbortSignal.timeout(30_000) });
   }
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) throw new DriveError('The selected file could not be downloaded.');
   if (response.status === 401) throw new DriveError('Reconnect this drive to continue.', 401, 'drive_reconnect_required');
   if (!response.ok) throw new DriveError('The selected file could not be downloaded.');
   const bytes = await readLimitedResponse(response, limit);

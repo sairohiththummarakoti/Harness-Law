@@ -235,7 +235,7 @@ test('challenge creation bounds the browser to ten attempts and revokes the olde
 });
 
 test('logout and explicit ChatGPT switching revoke Google state and redirect through hosted auth', async () => {
-  for (const [handler, location] of [[handleLogoutRequest, '/signout-with-chatgpt?return_to=%2Fsignin'], [handleChatGPTRequest, '/signin-with-chatgpt?return_to=%2Fonboarding']] as const) {
+  for (const [handler, location] of [[handleLogoutRequest, '/signin'], [handleChatGPTRequest, '/signin-with-chatgpt?return_to=%2Fonboarding']] as const) {
     const store = new MemoryRepository(); const start = await challenge(store);
     const login = await handleGoogleRequest(request('POST', start.cookie, { credential: await signed(start.nonce), nonce: start.nonce }), env, deps(store));
     const pending = await Promise.all([challenge(store), challenge(store)]);

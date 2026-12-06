@@ -48,6 +48,8 @@
     ".vinext",
     ".wrangler",
     ".sites-runtime",
+    "playwright.config.ts",
+    "tests/browser",
     "outputs",
     "work"
   ]

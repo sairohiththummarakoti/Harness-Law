@@ -1,7 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { getChatGPTUser } from './chatgpt-auth';
 import { getGoogleClientId, readGoogleUser } from '../lib/auth/google';
 import { resolveIdentity, type AppUser } from '../lib/identity';
 import { readPasswordUser } from '../lib/auth/email-password';
@@ -17,7 +16,7 @@ export async function getAppUser(): Promise<AppUser | null> {
   const cookieHeader = requestHeaders.get('cookie') ?? '';
   return resolveIdentity(cookieHeader, process.env.NODE_ENV === 'development',
     async secure => env.DB ? readGoogleUser(env.DB, cookieHeader, secure) : null,
-    getChatGPTUser,
+    async () => null,
     async () => env.DB ? readPasswordUser(env.DB,cookieHeader,process.env.NODE_ENV !== 'development') : null);
 }
 

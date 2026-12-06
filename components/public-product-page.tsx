@@ -9,15 +9,18 @@ type PublicProductPageProps = {
   title: string;
   accent: string;
   intro: string;
+  signedIn?: boolean;
   children: ReactNode;
 };
 
-export function PublicProductPage({ activePage, eyebrow, title, accent, intro, children }: PublicProductPageProps) {
+export function PublicProductPage({ activePage, eyebrow, title, accent, intro, signedIn = false, children }: PublicProductPageProps) {
+  const brandHref = signedIn ? "/workspace" : "/";
+  const brandLabel = signedIn ? "Harness Law workspace" : "Harness Law home";
   return <div className={styles.page}>
     <a className={styles.skipLink} href="#main-content">Skip to content</a>
     <header className={styles.header}>
       <div className={styles.headerInner}>
-        <a href="/" className={styles.brand} aria-label="Harness Law home"><BrandLogo inverse /></a>
+        <a href={brandHref} className={styles.brand} aria-label={brandLabel}><BrandLogo inverse /></a>
         <nav aria-label="Main navigation" className={styles.navigation}>
           <a href="/how-it-works" aria-current={activePage === "how-it-works" ? "page" : undefined}>How it works</a>
           <a href="/evidence-organizer" aria-current={activePage === "evidence-organizer" ? "page" : undefined}>Evidence organizer</a>
@@ -38,7 +41,7 @@ export function PublicProductPage({ activePage, eyebrow, title, accent, intro, c
     </main>
     <footer className={styles.footer}>
       <div className={styles.footerInner}>
-        <a href="/" className={styles.brand} aria-label="Harness Law home"><BrandLogo inverse /></a>
+        <a href={brandHref} className={styles.brand} aria-label={brandLabel}><BrandLogo inverse /></a>
         <nav aria-label="Footer navigation"><a href="/how-it-works">How it works</a><a href="/evidence-organizer">Evidence organizer</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav>
         <p>A preparation workspace. Not legal advice, an eligibility decision, or a filing service.</p>
       </div>

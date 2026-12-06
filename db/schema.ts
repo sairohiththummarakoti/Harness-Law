@@ -204,3 +204,141 @@ export const cloudDriveAuthorizations = sqliteTable('cloud_drive_authorizations'
   returnTo: text('return_to').notNull(),
   expiresAt: integer('expires_at').notNull(),
 }, table => [index('cloud_drive_authorization_expiry').on(table.expiresAt)]);
+
+export const attorneys = sqliteTable('attorneys', {
+  id: text('id').primaryKey(),
+  userId: text('user_id'),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  status: text('status').notNull(),
+  invitedBy: text('invited_by').notNull(),
+  createdAt: integer('created_at').notNull(),
+  activatedAt: integer('activated_at'),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [uniqueIndex('attorneys_email_unique').on(table.email), uniqueIndex('attorneys_user_id_unique').on(table.userId)]);
+
+export const attorneyInvites = sqliteTable('attorney_invites', {
+  tokenHash: text('token_hash').primaryKey(),
+  attorneyId: text('attorney_id').notNull(),
+  email: text('email').notNull(),
+  expiresAt: integer('expires_at').notNull(),
+  consumedAt: integer('consumed_at'),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('attorney_invites_attorney').on(table.attorneyId)]);
+
+export const caseAssignments = sqliteTable('case_assignments', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  ownerId: text('owner_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  assignedBy: text('assigned_by').notNull(),
+  status: text('status').notNull(),
+  adminNote: text('admin_note'),
+  assignedAt: integer('assigned_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [index('case_assignments_attorney_status').on(table.attorneyId, table.status), index('case_assignments_case_status').on(table.caseId, table.status)]);
+
+export const attorneyReviews = sqliteTable('attorney_reviews', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  targetType: text('target_type').notNull(),
+  targetId: text('target_id').notNull(),
+  status: text('status').notNull(),
+  note: text('note').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('attorney_reviews_case').on(table.caseId, table.createdAt)]);
+
+export const attorneyTasks = sqliteTable('attorney_tasks', {
+  id: text('id').primaryKey(),
+  attorneyId: text('attorney_id').notNull(),
+  caseId: text('case_id'),
+  title: text('title').notNull(),
+  category: text('category').notNull(),
+  dueAt: text('due_at'),
+  priority: text('priority').notNull(),
+  status: text('status').notNull(),
+  assignedTo: text('assigned_to').notNull().default(''),
+  relatedObjectId: text('related_object_id'),
+  commentsJson: text('comments_json').notNull().default('[]'),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('attorney_tasks_attorney_status').on(table.attorneyId, table.status)]);
+
+export const clientMessages = sqliteTable('client_messages', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  ownerId: text('owner_id').notNull(),
+  senderRole: text('sender_role').notNull(),
+  senderId: text('sender_id').notNull(),
+  senderName: text('sender_name').notNull(),
+  body: text('body').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('client_messages_case_created').on(table.caseId, table.createdAt)]);
+
+export const evidenceReviews = sqliteTable('evidence_reviews', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  objectId: text('object_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  reviewStatus: text('review_status').notNull(),
+  roleTier: text('role_tier').notNull(),
+  associatedCriteriaJson: text('associated_criteria_json').notNull(),
+  aiSuggestionStatus: text('ai_suggestion_status').notNull(),
+  extractedVerified: integer('extracted_verified').notNull(),
+  weaknesses: text('weaknesses').notNull(),
+  missingProof: text('missing_proof').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [uniqueIndex('evidence_reviews_case_object').on(table.caseId, table.objectId)]);
+
+export const evidenceAnnotations = sqliteTable('evidence_annotations', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  objectId: text('object_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  page: integer('page').notNull(),
+  color: text('color').notNull(),
+  kind: text('kind').notNull(),
+  quote: text('quote').notNull(),
+  comment: text('comment').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('evidence_annotations_case_object').on(table.caseId, table.objectId, table.createdAt)]);
+
+export const criterionAssessments = sqliteTable('criterion_assessments', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  criterion: text('criterion').notNull(),
+  reviewStatus: text('review_status').notNull(),
+  assessmentNotes: text('assessment_notes').notNull(),
+  strengths: text('strengths').notNull(),
+  weaknesses: text('weaknesses').notNull(),
+  missingEvidence: text('missing_evidence').notNull(),
+  legalAuthorities: text('legal_authorities').notNull(),
+  checklistJson: text('checklist_json').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [uniqueIndex('criterion_assessments_case_criterion').on(table.caseId, table.criterion)]);
+
+export const finalMeritsAssessments = sqliteTable('final_merits_assessments', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  determinationStatus: text('determination_status').notNull(),
+  sustainedAcclaim: text('sustained_acclaim').notNull(),
+  overallImpact: text('overall_impact').notNull(),
+  totalityAssessment: text('totality_assessment').notNull(),
+  topOfFieldConclusion: text('top_of_field_conclusion').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [uniqueIndex('final_merits_case').on(table.caseId)]);
+
+export const petitionDrafts = sqliteTable('petition_drafts', {
+  id: text('id').primaryKey(),
+  caseId: text('case_id').notNull(),
+  attorneyId: text('attorney_id').notNull(),
+  docKind: text('doc_kind').notNull(),
+  title: text('title').notNull(),
+  version: integer('version').notNull(),
+  approvalStatus: text('approval_status').notNull(),
+  sectionsJson: text('sections_json').notNull(),
+  metadataJson: text('metadata_json').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, table => [index('petition_drafts_case_kind_version').on(table.caseId, table.docKind, table.createdAt)]);

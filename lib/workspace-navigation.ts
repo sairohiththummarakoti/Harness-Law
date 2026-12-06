@@ -1,4 +1,4 @@
-const PAGES = new Set(['dashboard', 'profile', 'criteria', 'evidence', 'ask', 'composition', 'draft', 'review', 'account', 'settings', 'help']);
+const PAGES = new Set(['dashboard', 'profile', 'criteria', 'evidence', 'ask', 'composition', 'draft', 'review', 'messages', 'assistant', 'notifications', 'account', 'settings', 'help']);
 
 /** Keep old bookmarks useful while allowing only known workspace destinations. */
 export function normalizeWorkspacePage(value?: string | null): string {

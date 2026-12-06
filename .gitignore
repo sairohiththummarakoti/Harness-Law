@@ -46,6 +46,8 @@ yarn-error.log*
 # OS metadata
 .DS_Store
 
+HarnessLAW AI Platform Research Blueprint.pdf
+
 # Document pipeline build outputs
 /rag-ask.zip
 /rag-indexer.zip

@@ -115,7 +115,7 @@ async function endGoogleSession(request: Request, env: AuthEnv, redirectTo: stri
 }
 
 export function handleLogoutRequest(request: Request, env: AuthEnv, deps: AuthDependencies = {}) {
-  return endGoogleSession(request, env, '/signout-with-chatgpt?return_to=%2Fsignin', deps);
+  return endGoogleSession(request, env, '/signin', deps);
 }
 
 export function handleChatGPTRequest(request: Request, env: AuthEnv, deps: AuthDependencies = {}) {

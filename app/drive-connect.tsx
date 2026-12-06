@@ -13,7 +13,7 @@ type Connection = { id: string; provider: Provider; displayName: string; scope: 
 export type ConnectedEvidenceLocation = { id: string; caseId: string; evidenceFolderId: string };
 type CloudItem = { id: string; name: string; isFolder: boolean; size: number; mimeType: string };
 type BrowseResult = { folderId: string; items: CloudItem[]; nextCursor: string | null; root: { id: string; name: string } };
-type Config = { providers: { id: Provider; ready: boolean; reason: string | null; notice?: string | null }[] };
+type Config = { providers: { id: Provider; ready: boolean; reason: string | null; notice?: string | null }[]; googleDriveScope?: "file" | "readonly" };
 type CaseResult = { state: CaseState; revision: number; drives?: Connection[] };
 type Trail = { id: string; name: string }[];
 type Modal = { kind: "device"; source: "computer" | "icloud" } | { kind: "cloud"; connection: Connection } | null;
@@ -266,8 +266,86 @@ export default function DriveConnect({ userId, returnTo, disabled = false, compa
     finally { setBusy(false); setProgress(""); }
   }
 
+  async function openGooglePicker(connection: Connection) {
+    setBusy(true); setError(""); setProgress("Opening Google Drive picker…");
+    try {
+      const { accessToken, appId } = await request<{ accessToken: string; appId: string }>(`/api/drives/picker?connectionId=${encodeURIComponent(connection.id)}`);
+      await new Promise<void>((resolve, reject) => {
+        const w = window as unknown as { gapi?: { load: (api: string, cb: () => void) => void } };
+        if (w.gapi) { w.gapi.load("picker", () => resolve()); return; }
+        const script = document.createElement("script");
+        script.src = "https://apis.google.com/js/api.js";
+        script.async = true;
+        script.onload = () => {
+          const gapi = (window as unknown as { gapi?: { load: (api: string, cb: () => void) => void } }).gapi;
+          if (!gapi) { reject(new Error("Google Picker failed to initialize.")); return; }
+          gapi.load("picker", () => resolve());
+        };
+        script.onerror = () => reject(new Error("Could not load Google Picker script."));
+        document.head.appendChild(script);
+      });
+      type PickerDoc = { id: string; name: string };
+      type PickerApi = {
+        Action: { PICKED: string; CANCEL: string };
+        Feature: { MULTISELECT_ENABLED: unknown };
+        ViewId: { DOCS: unknown };
+        DocsView: new (id?: unknown) => { setIncludeFolders: (v: boolean) => unknown; setSelectFolderEnabled: (v: boolean) => unknown };
+        PickerBuilder: new () => {
+          setAppId: (id: string) => unknown;
+          setOAuthToken: (token: string) => unknown;
+          addView: (view: unknown) => unknown;
+          enableFeature: (f: unknown) => unknown;
+          setCallback: (cb: (data: { action: string; docs?: PickerDoc[] }) => void) => unknown;
+          build: () => { setVisible: (v: boolean) => void };
+        };
+      };
+      const pickerApi = (window as unknown as { google?: { picker?: PickerApi } }).google?.picker;
+      if (!pickerApi) throw new Error("Google Picker is unavailable.");
+      if (dialog.current?.open) dialog.current.close();
+      let picked: PickerDoc[] = [];
+      try {
+        picked = await new Promise<PickerDoc[]>((resolve) => {
+          const view = new pickerApi.DocsView(pickerApi.ViewId.DOCS);
+          view.setIncludeFolders(false);
+          view.setSelectFolderEnabled(false);
+          const builder = new pickerApi.PickerBuilder();
+          builder.setAppId(appId);
+          builder.setOAuthToken(accessToken);
+          builder.addView(view);
+          builder.enableFeature(pickerApi.Feature.MULTISELECT_ENABLED);
+          builder.setCallback((data) => {
+            if (data.action === pickerApi.Action.PICKED) resolve(data.docs ?? []);
+            else if (data.action === pickerApi.Action.CANCEL) resolve([]);
+          });
+          builder.build().setVisible(true);
+        });
+      } finally {
+        if (dialog.current && !dialog.current.open) dialog.current.showModal();
+      }
+      if (!picked.length) return;
+      let completed = 0;
+      for (const file of picked) {
+        setProgress(`Importing ${completed + 1} of ${picked.length}: ${file.name}`);
+        const uploadId = crypto.randomUUID();
+        await onCaseMutation(base => request<CaseResult>("/api/drives/import", {
+          method: "POST",
+          body: JSON.stringify({ connectionId: connection.id, fileId: file.id, caseId: base.id, expectedRevision: base.revision, uploadId }),
+        }));
+        completed++;
+      }
+      onNotify(`Imported ${completed} ${completed === 1 ? "file" : "files"} into ${connection.displayName}.`);
+      await browse(connection, []);
+    } catch (cause) {
+      connectionError(cause, connection.id);
+      setError(messageOf(cause));
+    } finally {
+      setBusy(false); setProgress("");
+    }
+  }
+
   const cloud = modal?.kind === "cloud" ? modal.connection : null;
   const pending = cloud?.status === "pending";
+  const isGoogleFileMode = cloud?.provider === "google_drive" && config?.googleDriveScope !== "readonly";
   const visibleFiles = items.filter(item => !item.isFolder);
   const allVisibleSelected = visibleFiles.length > 0 && visibleFiles.every(item => selection.has(item.id));
   const currentFolder = trail[trail.length - 1];
@@ -304,11 +382,20 @@ export default function DriveConnect({ userId, returnTo, disabled = false, compa
           <div className={styles.fileSummary}>{files.length ? <><strong><Check size={16} /> {files.length} {files.length === 1 ? "file" : "files"} selected{directory ? " · Folder structure preserved" : ""}</strong><ul>{files.slice(0, 4).map((file, index) => <li key={`${file.name}-${index}`}><FileText size={14} /><span>{file.webkitRelativePath || file.name}</span><small>{bytes(file.size)}</small></li>)}</ul>{files.length > 4 && <small>and {files.length - 4} more</small>}</> : <><Upload size={25} /><span>Choose the files you want to keep with your case.</span></>}</div>
         </> : cloud && <>
           {(pending || renaming) && <label className={styles.field}>Evidence folder name<input value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Publications or Research work" maxLength={80} disabled={locked} autoFocus /></label>}
-          {pending && <><fieldset className={styles.scope}><legend>Choose what Harness Law can browse</legend><label><input type="radio" name="drive-scope" value="folder" checked={scope === "folder"} disabled={locked} onChange={() => setScope("folder")} /><Folder size={17} /><span>A specific folder</span></label><label><input type="radio" name="drive-scope" value="whole_drive" checked={scope === "whole_drive"} disabled={locked} onChange={() => setScope("whole_drive")} /><Cloud size={17} /><span>Entire drive</span></label></fieldset><p className={styles.scopeNote}>Your provider grants read-only drive permission. Harness Law limits browsing and imports to the location you choose here.</p></>}
+          {pending && !isGoogleFileMode && <><fieldset className={styles.scope}><legend>Choose what Harness Law can browse</legend><label><input type="radio" name="drive-scope" value="folder" checked={scope === "folder"} disabled={locked} onChange={() => setScope("folder")} /><Folder size={17} /><span>A specific folder</span></label><label><input type="radio" name="drive-scope" value="whole_drive" checked={scope === "whole_drive"} disabled={locked} onChange={() => setScope("whole_drive")} /><Cloud size={17} /><span>Entire drive</span></label></fieldset><p className={styles.scopeNote}>Your provider grants read-only drive permission. Harness Law limits browsing and imports to the location you choose here.</p></>}
+          {pending && isGoogleFileMode && <p className={styles.scopeNote}>Google Drive is connected with file-level permission. Name this Evidence folder, then pick the files you want to copy into Evidence.</p>}
           {!pending && <div className={styles.connectionTools}><span><LockKeyhole size={13} />Read-only source · Files are imported as copies</span><button type="button" disabled={locked} onClick={() => { setRenaming(value => !value); setConfirmDisconnect(false); setName(cloud.displayName); }}><PencilLine size={14} />{renaming ? "Cancel rename" : "Rename"}</button><button type="button" disabled={locked} onClick={() => { setConfirmDisconnect(value => !value); setRenaming(false); }}><Unplug size={14} />Disconnect</button></div>}
           {confirmDisconnect && <div className={styles.confirm}><p>Disconnect this source? Imported files stay in your Evidence library.</p><button type="button" className={styles.danger} disabled={locked} onClick={() => void disconnect()}>Disconnect source</button><button type="button" className={styles.textButton} disabled={locked} onClick={() => setConfirmDisconnect(false)}>Cancel</button></div>}
           {renaming && <div className={styles.renameAction}><button type="button" className={styles.primary} disabled={locked || !name.trim()} onClick={() => void saveConnection(true)}>Save name</button></div>}
-          {cloud.status === "reconnect_required" ? <div className={styles.empty}><Cloud size={26} /><p>This account needs to be connected again before you can browse it.</p><button type="button" className={styles.primary} disabled={locked || !config?.providers.find(value => value.id === cloud.provider)?.ready} onClick={() => void connect(cloud.provider)}>Connect account again</button></div> : <>
+          {cloud.status === "reconnect_required" ? <div className={styles.empty}><Cloud size={26} /><p>This account needs to be connected again before you can browse it.</p><button type="button" className={styles.primary} disabled={locked || !config?.providers.find(value => value.id === cloud.provider)?.ready} onClick={() => void connect(cloud.provider)}>Connect account again</button></div> : isGoogleFileMode ? (
+            pending ? null : (
+              <div className={styles.empty}>
+                <FileText size={28} />
+                <p>Select files directly from your Google Drive to copy into {cloud.displayName}.</p>
+                <button type="button" className={styles.primary} disabled={locked || busy} onClick={() => void openGooglePicker(cloud)}><Plus size={16} />Choose files from Google Drive</button>
+              </div>
+            )
+          ) : <>
             <div className={styles.browserToolbar}><button type="button" className={styles.iconButton} aria-label="Previous folder" disabled={locked || loading || trail.length < 2} onClick={() => void browse(cloud, trail.slice(0, -1))}><ArrowLeft size={17} /></button><nav aria-label="Cloud folder path" className={styles.breadcrumbs}>{trail.map((folder, index) => <span key={folder.id}>{index > 0 && <ChevronRight size={12} />}<button type="button" disabled={locked || loading || index === trail.length - 1} onClick={() => void browse(cloud, trail.slice(0, index + 1))}>{folder.name}</button></span>)}</nav><button type="button" className={styles.iconButton} aria-label="Refresh folder" disabled={locked || loading} onClick={() => void browse(cloud, trail)}><RefreshCw size={16} /></button></div>
             <div className={styles.browser} aria-busy={loading}>
               <div className={styles.listHeader}>{!pending && <input type="checkbox" aria-label="Select all visible files" checked={allVisibleSelected} disabled={locked || loading || !visibleFiles.length} onChange={() => setSelection(previous => { const next = new Map(previous); visibleFiles.forEach(item => allVisibleSelected ? next.delete(item.id) : next.set(item.id, item)); return next; })} />}<span>Name</span><span>Size</span></div>
@@ -323,7 +410,7 @@ export default function DriveConnect({ userId, returnTo, disabled = false, compa
             {pending ? <p className={styles.selectionNote}><FolderOpen size={16} />{scope === "whole_drive" ? `Selected: Entire ${providerName(cloud.provider)}` : `Selected folder: ${currentFolder?.name || "Choose a folder above"}`}</p> : <p className={styles.selectionNote}>{selection.size} selected{selection.size > 0 && <button type="button" className={styles.textButton} disabled={locked} onClick={() => setSelection(new Map())}>Clear selection</button>}</p>}
           </>}
         </>}
-        <footer className={styles.footer}><span role="status" className={styles.progress}>{busy && <Loader2 size={16} className={styles.spinner} />}{progress || (busy ? "Saving…" : "")}</span><button type="button" className={styles.secondary} disabled={busy} onClick={close}>{cloud && !pending ? "Done" : "Cancel"}</button>{modal.kind === "device" ? <button type="button" className={styles.primary} disabled={locked || !files.length || !name.trim()} onClick={() => void uploadDevice()}><Upload size={16} />Add to Evidence</button> : pending ? <button type="button" className={styles.primary} disabled={locked || loading || !name.trim() || !currentFolder} onClick={() => void saveConnection(false)}><Check size={16} />{scope === "whole_drive" ? "Connect drive" : "Connect this folder"}</button> : cloud?.status === "connected" && <button type="button" className={styles.primary} disabled={locked || loading || !selection.size} onClick={() => void importSelected()}><Plus size={16} />Import {selection.size || "selected"} {selection.size === 1 ? "file" : "files"}</button>}</footer>
+        <footer className={styles.footer}><span role="status" className={styles.progress}>{busy && <Loader2 size={16} className={styles.spinner} />}{progress || (busy ? "Saving…" : "")}</span><button type="button" className={styles.secondary} disabled={busy} onClick={close}>{cloud && !pending ? "Done" : "Cancel"}</button>{modal.kind === "device" ? <button type="button" className={styles.primary} disabled={locked || !files.length || !name.trim()} onClick={() => void uploadDevice()}><Upload size={16} />Add to Evidence</button> : pending ? <button type="button" className={styles.primary} disabled={locked || loading || !name.trim() || (!isGoogleFileMode && !currentFolder)} onClick={() => void saveConnection(false)}><Check size={16} />{isGoogleFileMode ? "Connect Google Drive" : scope === "whole_drive" ? "Connect drive" : "Connect this folder"}</button> : cloud?.status === "connected" && !isGoogleFileMode && <button type="button" className={styles.primary} disabled={locked || loading || !selection.size} onClick={() => void importSelected()}><Plus size={16} />Import {selection.size || "selected"} {selection.size === 1 ? "file" : "files"}</button>}</footer>
       </div>}
     </dialog>
   </section>;

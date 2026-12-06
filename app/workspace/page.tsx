@@ -4,6 +4,7 @@ import Workspace from '../workspace';
 import { normalizeWorkspacePage } from '@/lib/workspace-navigation';
 import { env } from 'cloudflare:workers';
 import { getAdminAccess } from '@/lib/admin/access';
+import { getAttorneyAccess } from '@/lib/attorney/access';
 import { redirect } from 'next/navigation';
 import { getAccountFlow, type AccountFlow } from '@/lib/intake-entry';
 
@@ -28,9 +29,11 @@ export default async function WorkspacePage({ searchParams }: { searchParams: Pr
   if (!accountView && accountFlow === 'evidence') redirect('/evidence-setup');
   const accountExitHref = flowUnavailable ? '/workspace' : accountFlow === 'intake' ? '/onboarding' : accountFlow === 'evidence' ? '/evidence-setup' : undefined;
   let canAccessAdmin = false;
+  let canAccessAttorney = false;
   try {
     const runtime = env as unknown as { DB?: D1Database; HARNESS_ADMIN_OWNER_EMAIL?: string };
     canAccessAdmin = !!(user && runtime.DB && await getAdminAccess(runtime.DB, user, runtime.HARNESS_ADMIN_OWNER_EMAIL));
-  } catch { /* Admin availability must not prevent access to a personal workspace. */ }
-  return <Workspace user={user ? { userId: user.userId, displayName: user.displayName, email: user.email, provider: user.provider } : null} forceSample={params.sample === '1'} canAccessAdmin={canAccessAdmin} showOverview={params.view === 'overview'} initialPage={params.view ? normalizeWorkspacePage(params.view) : undefined} accountExitHref={accountExitHref} />;
+    canAccessAttorney = !!(user && runtime.DB && await getAttorneyAccess(runtime.DB, user));
+  } catch { /* Admin/attorney availability must not prevent access to a personal workspace. */ }
+  return <Workspace user={user ? { userId: user.userId, displayName: user.displayName, email: user.email, provider: user.provider } : null} forceSample={params.sample === '1'} canAccessAdmin={canAccessAdmin} canAccessAttorney={canAccessAttorney} showOverview={params.view === 'overview'} initialPage={params.view ? normalizeWorkspacePage(params.view) : undefined} accountExitHref={accountExitHref} />;
 }

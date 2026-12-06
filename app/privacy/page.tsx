@@ -1,12 +1,15 @@
 import type { Metadata } from 'next';
 import { BrandLogo } from '@/components/brand-logo';
+import { getAppUser } from '@/app/auth';
 import styles from '../admin/access.module.css';
 
+export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Privacy Policy & Site Analytics · Harness Law' };
 
-export default function PrivacyPage() {
+export default async function PrivacyPage() {
+  const user = await getAppUser();
   return <main className={styles.shell}>
-    <a className={styles.brand} href="/"><BrandLogo inverse /></a>
+    <a className={styles.brand} href={user ? '/workspace' : '/'} aria-label={user ? 'Harness Law workspace' : 'Harness Law home'}><BrandLogo inverse /></a>
     <article className={styles.card}>
       <span className={styles.eyebrow}>YOUR INFORMATION</span>
       <h1>Privacy &amp; site analytics</h1>

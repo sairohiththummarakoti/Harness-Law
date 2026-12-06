@@ -4,7 +4,7 @@ import { folderIntegrityError, folderNameError } from '../evidence-folders.ts';
 import { caseSchema, MAX_CASE_BODY } from '../validation.ts';
 import type { CaseState } from '../model.ts';
 import { capabilities, driveSecret, providerConfig, type DriveEnvironment } from './config.ts';
-import { assertWithinRoot, DriveError, exchangeToken, listChildren, providerIdentity, type DriveTokens } from './providers.ts';
+import { assertWithinRoot, DriveError, exchangeToken, listChildren, listDriveFileItems, providerIdentity, type DriveTokens } from './providers.ts';
 import { publicConnection, type DriveConnection, type DriveRepository } from './repository.ts';
 import { connectionName, pkceChallenge, randomToken, returnPath, seal, tokenHash, unseal, validConnectionId, validItemId } from './security.ts';
 
@@ -79,7 +79,7 @@ export async function handleDriveCallback(request:Request,deps:DriveDependencies
     const tokens=await exchangeToken(config,{grant_type:'authorization_code',code,redirect_uri:stored.callback,code_verifier:stored.verifier},deps.fetch), identity=await providerIdentity(config.provider,tokens.accessToken,deps.fetch),now=Math.floor(Date.now()/1000),id=`drv-${crypto.randomUUID()}`;
     const row:DriveConnection={id,owner_id:userId,provider:config.provider,display_name:'',scope:'whole_drive',root_id:identity.root.id,root_name:identity.root.name,drive_id:identity.root.driveId,account_id:identity.accountId,account_label:identity.accountLabel,token_ciphertext:'',token_expires_at:tokens.expiresAt,status:'pending',case_id:null,evidence_folder_id:null,created_at:now,updated_at:now};row.token_ciphertext=await seal(tokens,secret,context(row));await deps.repository.insert(row);
     return redirect('driveConnection',id);
-  }catch(error){return redirect('driveError',error instanceof DriveError?error.message:'Could not connect the drive. Please try again.');}
+  }catch(error){console.error('[drive-callback-error]',error instanceof Error?`${error.name}: ${error.message}`:String(error));return redirect('driveError',error instanceof DriveError?error.message:'Could not connect the drive. Please try again.');}
 }
 export async function handleDriveList(request:Request,deps:DriveDependencies){try{const userId=await owner(request,deps);return authJson({drives:(await deps.repository.list(userId)).map(row=>publicConnection(row))});}catch(error){return fail(error);}}
 export async function handleDriveBrowse(request:Request,deps:DriveDependencies){
@@ -87,6 +87,12 @@ export async function handleDriveBrowse(request:Request,deps:DriveDependencies){
   try{
     const url=new URL(request.url),{row,tokens}=await authorizedConnection(request,deps,url.searchParams.get('connectionId'),true),folderId=url.searchParams.get('folderId')||row.root_id;
     connection=row;
+    const config=requireConfig(deps,row.provider);
+    if(row.provider==='google_drive'&&config.scope.includes('drive.file')){
+      let pageToken:string|undefined;const cursor=url.searchParams.get('cursor');if(cursor){if(cursor.length>20000)throw new DriveError('Invalid page cursor.',400,'invalid_cursor');let data:{folderId:string;token:string;expiresAt:number};try{data=await unseal(cursor,driveSecret(deps.env),`page:${row.owner_id}:${row.id}:${row.root_id}`);}catch{throw new DriveError('Invalid page cursor.',400,'invalid_cursor');}if(data.folderId!=='root'||data.expiresAt<Math.floor(Date.now()/1000)||typeof data.token!=='string')throw new DriveError('This page cursor expired. Reopen the connection.',400,'invalid_cursor');pageToken=data.token;}
+      const result=await listDriveFileItems(tokens.accessToken,pageToken,deps.fetch),nextCursor=result.nextPageToken?await seal({folderId:'root',token:result.nextPageToken,expiresAt:Math.floor(Date.now()/1000)+900},driveSecret(deps.env),`page:${row.owner_id}:${row.id}:${row.root_id}`):null;
+      return authJson({connectionId:row.id,folderId:'root',items:result.items,nextCursor,root:{id:'root',name:'Google Drive'},pickerMode:true});
+    }
     if(!validItemId(folderId))throw new DriveError('Invalid cloud folder.',400,'invalid_item');
     const folder=await assertWithinRoot(row.provider,tokens.accessToken,folderId,row.root_id,row.drive_id,deps.fetch);if(!folder.isFolder)throw new DriveError('Choose a folder.',422,'invalid_folder');
     let pageToken:string|undefined;const cursor=url.searchParams.get('cursor');if(cursor){if(cursor.length>20000)throw new DriveError('Invalid page cursor.',400,'invalid_cursor');let data:{folderId:string;token:string;expiresAt:number};try{data=await unseal(cursor,driveSecret(deps.env),`page:${row.owner_id}:${row.id}:${row.root_id}`);}catch{throw new DriveError('Invalid page cursor.',400,'invalid_cursor');}if(data.folderId!==folderId||data.expiresAt<Math.floor(Date.now()/1000)||typeof data.token!=='string')throw new DriveError('This page cursor expired. Reopen the folder.',400,'invalid_cursor');pageToken=data.token;}
@@ -105,10 +111,18 @@ export async function handleDriveSave(request:Request,deps:DriveDependencies,ren
     if(rename){if(row.case_id!==state.id||!row.evidence_folder_id)throw new DriveError('This connection belongs to another case.',409,'case_changed');const folder=next.folders?.find(item=>item.id===row.evidence_folder_id);if(!folder)throw new DriveError('The connection folder was removed.',409,'folder_missing');folder.name=name;}
     else{
       if(row.status!=='pending')throw new DriveError('This connection has already been saved.',409,'connection_already_saved');
-      if(input.scope!=='folder'&&input.scope!=='whole_drive')throw new DriveError('Choose a folder or the whole drive.',422,'invalid_scope');
-      const rootId=input.scope==='whole_drive'?row.root_id:input.rootId;if(!validItemId(rootId))throw new DriveError('Choose a cloud folder.',422,'invalid_folder');
-      const root=await assertWithinRoot(row.provider,tokens.accessToken,rootId,row.root_id,row.drive_id,deps.fetch);if(!root.isFolder)throw new DriveError('Choose a folder.',422,'invalid_folder');
-      const folder={id:`folder-${crypto.randomUUID()}`,name,parentId:null,origin:'external' as const,connectionId:row.id};next.folders=[...(next.folders||[]),folder];Object.assign(nextRow,{scope:input.scope,root_id:root.id,root_name:root.name,drive_id:root.driveId,status:'connected',case_id:state.id,evidence_folder_id:folder.id});
+      const config=requireConfig(deps,row.provider);
+      const isDriveFileMode=row.provider==='google_drive'&&config.scope.includes('drive.file');
+      if(!isDriveFileMode&&input.scope!=='folder'&&input.scope!=='whole_drive')throw new DriveError('Choose a folder or the whole drive.',422,'invalid_scope');
+      let root:{id:string;name:string;driveId:string|null;isFolder:boolean};
+      if(isDriveFileMode){
+        root={id:'root',name:'Google Drive',driveId:null,isFolder:true};
+      }else{
+        const rootId=input.scope==='whole_drive'?row.root_id:input.rootId;if(!validItemId(rootId))throw new DriveError('Choose a cloud folder.',422,'invalid_folder');
+        root=await assertWithinRoot(row.provider,tokens.accessToken,rootId,row.root_id,row.drive_id,deps.fetch);if(!root.isFolder)throw new DriveError('Choose a folder.',422,'invalid_folder');
+      }
+      const savedScope=isDriveFileMode?'whole_drive':input.scope as 'folder'|'whole_drive';
+      const folder={id:`folder-${crypto.randomUUID()}`,name,parentId:null,origin:'external' as const,connectionId:row.id};next.folders=[...(next.folders||[]),folder];Object.assign(nextRow,{scope:savedScope,root_id:root.id,root_name:root.name,drive_id:root.driveId,status:'connected',case_id:state.id,evidence_folder_id:folder.id});
     }
     const integrity=folderIntegrityError(next);if(integrity)throw new DriveError(integrity,422,'invalid_folder');
     next.revision=state.revision+1;next.updatedAt=new Date().toISOString();
@@ -116,6 +130,16 @@ export async function handleDriveSave(request:Request,deps:DriveDependencies,ren
     if(new TextEncoder().encode(JSON.stringify({state:next,expectedRevision:state.revision})).byteLength>MAX_CASE_BODY)throw new DriveError('This case is too large to save another connection.',413,'case_limit');
     if(!await deps.repository.saveConnectionCase(row,nextRow,next,state.revision))throw new DriveConflictError('Your case or connection changed. Reload before continuing.',await deps.repository.caseRead(userId));
     return authJson({drives:(await deps.repository.list(userId)).map(item=>publicConnection(item)),state:next,revision:next.revision});
+  }catch(error){return connectionFailure(error,deps,connection);}
+}
+export async function handleDrivePickerToken(request:Request,deps:DriveDependencies){
+  let connection:DriveConnection|undefined;
+  try{
+    const url=new URL(request.url),{row,tokens}=await authorizedConnection(request,deps,url.searchParams.get('connectionId'),false);
+    connection=row;
+    const config=requireConfig(deps,row.provider);
+    if(row.provider!=='google_drive'||!config.scope.includes('drive.file'))throw new DriveError('Picker is available for Google Drive file-access connections.',400,'picker_unavailable');
+    return authJson({accessToken:tokens.accessToken,appId:config.clientId.split('-')[0]});
   }catch(error){return connectionFailure(error,deps,connection);}
 }
 export async function handleDriveDisconnect(request:Request,deps:DriveDependencies){try{const userId=await owner(request,deps,true),id=new URL(request.url).searchParams.get('id');if(!validConnectionId(id))throw new DriveError('Choose a connection.',400,'invalid_connection');await deps.repository.delete(userId,id);return authJson({drives:(await deps.repository.list(userId)).map(row=>publicConnection(row))});}catch(error){return fail(error);}}

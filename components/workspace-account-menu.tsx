@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
-import { BriefcaseBusiness, ChevronUp, CircleHelp, Eye, LogIn, LogOut, Settings2, ShieldCheck, UserRound } from "lucide-react";
+import { BriefcaseBusiness, ChevronUp, CircleHelp, Eye, LogIn, LogOut, Scale, Settings2, ShieldCheck, UserRound } from "lucide-react";
 import styles from "./workspace-account-menu.module.css";
 
 export type WorkspaceAccountMenuProps = {
@@ -11,6 +11,7 @@ export type WorkspaceAccountMenuProps = {
   collapsed: boolean;
   mobileOpen: boolean;
   canAccessAdmin: boolean;
+  canAccessAttorney?: boolean;
   sampleAction?: {
     label: string;
     href?: string;
@@ -20,7 +21,7 @@ export type WorkspaceAccountMenuProps = {
   onNavigate: (page: string) => void;
 };
 
-export function WorkspaceAccountMenu({ user, page, collapsed, mobileOpen, canAccessAdmin, sampleAction, onNavigate }: WorkspaceAccountMenuProps) {
+export function WorkspaceAccountMenu({ user, page, collapsed, mobileOpen, canAccessAdmin, canAccessAttorney = false, sampleAction, onNavigate }: WorkspaceAccountMenuProps) {
   const [open, setOpen] = useState(false);
   const [desktop, setDesktop] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -31,6 +32,7 @@ export function WorkspaceAccountMenu({ user, page, collapsed, mobileOpen, canAcc
   const initials = user?.displayName.trim().split(/\s+/).filter(Boolean).map(part => part[0]).slice(0, 2).join("").toUpperCase() || user?.email.charAt(0).toUpperCase() || "U";
   const accountPage = ["account", "settings", "help"].includes(page);
   const showAdmin = !!user && canAccessAdmin;
+  const showAttorney = !!user && canAccessAttorney;
   const SampleIcon = sampleAction?.label.toLowerCase().includes("sample") ? Eye : BriefcaseBusiness;
   const opensBeside = collapsed && desktop;
 
@@ -104,13 +106,14 @@ export function WorkspaceAccountMenu({ user, page, collapsed, mobileOpen, canAcc
             <DropdownMenu.Item className={styles.item} aria-current={page === "settings" ? "page" : undefined} onSelect={() => navigate("settings")}><Settings2 size={17} aria-hidden="true" /><span>Workspace settings</span></DropdownMenu.Item>
             <DropdownMenu.Item className={styles.item} aria-current={page === "help" ? "page" : undefined} onSelect={() => navigate("help")}><CircleHelp size={17} aria-hidden="true" /><span>Help &amp; guidance</span></DropdownMenu.Item>
           </DropdownMenu.Group>
-          {(sampleAction || showAdmin) && <>
+          {(sampleAction || showAdmin || showAttorney) && <>
             <DropdownMenu.Separator className={styles.separator} />
             <DropdownMenu.Group>
               {sampleAction && (sampleAction.href && !sampleAction.disabled ? <DropdownMenu.Item asChild className={styles.item} onSelect={() => {
                 skipFocusRestore.current = true;
                 sampleAction.onSelect?.();
               }}><a href={sampleAction.href}><SampleIcon size={17} aria-hidden="true" /><span>{sampleAction.label}</span></a></DropdownMenu.Item> : <DropdownMenu.Item className={styles.item} disabled={sampleAction.disabled || !sampleAction.onSelect} onSelect={selectSample}><SampleIcon size={17} aria-hidden="true" /><span>{sampleAction.label}</span></DropdownMenu.Item>)}
+              {showAttorney && <DropdownMenu.Item asChild className={styles.item} onSelect={() => { skipFocusRestore.current = true; }}><a href="/attorney"><Scale size={17} aria-hidden="true" /><span>Attorney portal</span></a></DropdownMenu.Item>}
               {showAdmin && <DropdownMenu.Item asChild className={styles.item} onSelect={() => { skipFocusRestore.current = true; }}><a href="/admin"><ShieldCheck size={17} aria-hidden="true" /><span>Admin portal</span></a></DropdownMenu.Item>}
             </DropdownMenu.Group>
           </>}
