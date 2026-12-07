@@ -26,7 +26,10 @@ function deps(overrides: Partial<AskDependencies> = {}) {
 
 test('SigV4 signature matches botocore for the Lambda Invoke API', async () => {
   let headers: Record<string, string> = {};
-  await invokeLambda(CONFIG, { question: 'q' }, { now: () => Date.UTC(2026, 11, 4, 10, 0, 0), fetch: (async (_url: string, init: RequestInit) => { headers = init.headers as Record<string, string>; return new Response('{"ok":true}'); }) as typeof fetch });
+  let redirect: RequestRedirect | undefined;
+  await invokeLambda(CONFIG, { question: 'q' }, { now: () => Date.UTC(2026, 11, 4, 10, 0, 0), fetch: (async (_url: string, init: RequestInit) => { headers = init.headers as Record<string, string>; redirect = init.redirect; return new Response('{"ok":true}'); }) as typeof fetch });
+  // Cloudflare Workers reject redirect: 'error'; the rest of the portal uses 'manual' too.
+  assert.equal(redirect, 'manual');
   // Expected value produced by botocore.auth.SigV4Auth for the same request and clock.
   assert.match(headers.Authorization, /Credential=AKIDEXAMPLE\/20261204\/us-east-2\/lambda\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=701004cde5a9822e125ff6368d1feef9575cd0805c4b9ebe7370df144d36217d$/);
 });

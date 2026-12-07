@@ -10,9 +10,9 @@ type AskEnv = Partial<Record<'HARNESS_ADMIN_OWNER_EMAIL' | 'HARNESS_RAG_FUNCTION
 /** rag-ask credentials: HARNESS_RAG_* when set, otherwise the evidence-storage IAM user (HARNESS_S3_*). */
 function askConfig(values: AskEnv): AskAwsConfig | null {
   const ownKeys = !!values.HARNESS_RAG_ACCESS_KEY_ID;
-  const accessKeyId = ownKeys ? values.HARNESS_RAG_ACCESS_KEY_ID : values.HARNESS_S3_ACCESS_KEY_ID;
-  const secretAccessKey = ownKeys ? values.HARNESS_RAG_SECRET_ACCESS_KEY : values.HARNESS_S3_SECRET_ACCESS_KEY;
-  const region = values.HARNESS_RAG_REGION || values.HARNESS_S3_REGION;
+  const accessKeyId = (ownKeys ? values.HARNESS_RAG_ACCESS_KEY_ID : values.HARNESS_S3_ACCESS_KEY_ID)?.trim();
+  const secretAccessKey = (ownKeys ? values.HARNESS_RAG_SECRET_ACCESS_KEY : values.HARNESS_S3_SECRET_ACCESS_KEY)?.trim();
+  const region = (values.HARNESS_RAG_REGION || values.HARNESS_S3_REGION || '').trim();
   if (!accessKeyId || !secretAccessKey || !region) return null;
   return { functionName: values.HARNESS_RAG_FUNCTION || 'rag-ask', region, accessKeyId, secretAccessKey, sessionToken: (ownKeys ? values.HARNESS_RAG_SESSION_TOKEN : values.HARNESS_S3_SESSION_TOKEN) || undefined };
 }

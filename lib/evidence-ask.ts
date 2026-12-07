@@ -75,11 +75,11 @@ export async function invokeLambda(config: AskAwsConfig, payload: unknown, runti
   const signature = hex(await hmac(key, toSign));
   const sent = Object.fromEntries(Object.entries(headers).filter(([name]) => name !== 'host'));
   const response = await (runtime.fetch || fetch)(`https://${host}${path}`, {
-    method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(60_000),
+    method: 'POST', body, redirect: 'manual', signal: AbortSignal.timeout(60_000),
     headers: { ...sent, Authorization: `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}` },
   });
   const text = await response.text();
-  if (!response.ok || response.headers.get('x-amz-function-error')) throw new Error(`rag-ask invoke failed (${response.status})`);
+  if (!response.ok || response.headers.get('x-amz-function-error')) throw new Error(`rag-ask invoke failed (${response.status}): ${text.slice(0, 300)}`);
   return JSON.parse(text);
 }
 
@@ -115,9 +115,13 @@ export async function handleEvidenceAsk(request: Request, deps: AskDependencies)
   let result: AskResult | { ok: false; error: string; message: string };
   try {
     result = await invokeLambda(deps.config, { question, scope: decided.scope, case: folder ?? undefined, actor: { id: actor, role: decided.role } }, deps) as typeof result;
-  } catch { return error('Evidence search is temporarily unavailable. Please retry.', 503, 'ask_unavailable'); }
+  } catch (failure) {
+    console.error('rag-ask invoke failed:', failure instanceof Error ? failure.message : failure);
+    return error('Evidence search is temporarily unavailable. Please retry.', 503, 'ask_unavailable');
+  }
   if (!result || result.ok !== true) {
     const failure = result as { error?: string; message?: string } | null;
+    console.error('rag-ask returned an error:', failure?.error, failure?.message);
     return failure?.error === 'bad_request' ? error(failure.message || 'The question could not be searched.', 400, 'bad_request') : error('Evidence search is temporarily unavailable. Please retry.', 503, 'ask_unavailable');
   }
   // The portal's document ID is upload-<hash>, and rag-ask's file_id is that hash.
