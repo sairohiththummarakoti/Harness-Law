@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { getAppUser } from '@/app/auth';
 import { getAttorneyAccess } from '@/lib/attorney/access';
-import { AttorneyCaseError } from '@/lib/attorney/cases';
+import { AttorneyCaseError, editAssignedCaseDraft } from '@/lib/attorney/cases';
 import {
   addAttorneyTaskComment,
   addEvidenceAnnotation,
@@ -77,6 +77,11 @@ export async function POST(request: Request) {
     if (body.action === 'save_petition_draft') {
       await savePetitionDraft(guard.db, guard.access.attorneyId, body);
       return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId), 201);
+    }
+    if (body.action === 'edit_applicant_draft') {
+      const caseId = typeof body.caseId === 'string' ? body.caseId : '';
+      await editAssignedCaseDraft(guard.db, guard.access.attorneyId, guard.access.name, caseId, body);
+      return authJson(await getAttorneyPortalData(guard.db, guard.access.attorneyId));
     }
     if (body.action === 'send_message') {
       const caseId = typeof body.caseId === 'string' ? body.caseId : '';

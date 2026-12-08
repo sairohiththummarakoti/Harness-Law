@@ -62,6 +62,7 @@ export const caseSchema=z.object({
   forms:z.object({fullName:short,address:text,country:short,intendedWork:text,reviewed:z.boolean(),templateStatus:z.enum(['unverified','current'])}).strict(),
   activities:z.array(z.object({id,title:short,detail:text,at:timestamp}).strict()).max(100),consent:z.boolean(),lastPage:short,updatedAt:timestamp,
   onboarding:onboarding.optional(),intake:intakeSchema.optional(),
+  attorneyDraftAccess:z.enum(['read_comment','edit']).optional(),
 }).strict().superRefine((value,context)=>{
   const error=folderIntegrityError(value);if(error)context.addIssue({code:z.ZodIssueCode.custom,message:error,path:['folders']});
 });

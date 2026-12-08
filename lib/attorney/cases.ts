@@ -256,6 +256,64 @@ export async function saveAttorneyReview(
   return getAssignedCaseDetail(db, attorneyId, caseId);
 }
 
+/** Edit a claim in the petitioner's case draft — strictly gated by state.attorneyDraftAccess === 'edit'. */
+export async function editAssignedCaseDraft(
+  db: AttorneyCaseDb,
+  attorneyId: string,
+  attorneyName: string,
+  caseId: string,
+  input: { target?: unknown; claimId?: unknown; text?: unknown },
+) {
+  const target = typeof input.target === 'string' ? input.target.trim() : '';
+  const claimId = typeof input.claimId === 'string' ? input.claimId.trim() : '';
+  const text = typeof input.text === 'string' ? input.text.trim() : '';
+  if (!target || !claimId || !text || text.length > 8000) {
+    throw new AttorneyCaseError('Target, claimId, and updated draft text (1–8000 chars) are required.', 422, 'invalid_draft_edit');
+  }
+
+  const { row, state } = await requireActiveAssignment(db, attorneyId, caseId);
+  if (state.attorneyDraftAccess !== 'edit') {
+    throw new AttorneyCaseError('Read & comment access only. Ask the petitioner to enable edit access on their Case Draft.', 403, 'draft_edit_forbidden');
+  }
+
+  const nowIso = new Date().toISOString();
+  const list = target === 'composition'
+    ? state.composition?.claims
+    : state.runs?.[target]?.result?.claims;
+  const claim = list?.find(c => c.id === claimId);
+  if (!claim) throw new AttorneyCaseError('Draft paragraph not found.', 404, 'claim_not_found');
+  if (claim.locked) throw new AttorneyCaseError('This paragraph is locked. Unlock it before editing.', 409, 'claim_locked');
+
+  claim.history = [
+    ...(claim.history || []),
+    {
+      text: claim.text,
+      revision: claim.revision,
+      author: `Attorney (${attorneyName})`,
+      at: nowIso,
+      supportStatus: claim.supportStatus,
+      reviewStatus: claim.reviewStatus,
+    },
+  ];
+  claim.text = text;
+  claim.revision += 1;
+  claim.reviewStatus = 'attorney_reviewed';
+
+  state.revision = row.revision + 1;
+  state.updatedAt = nowIso;
+  state.activities = [
+    { id: `activity-${crypto.randomUUID()}`, title: 'Attorney edited case draft', detail: `${attorneyName} edited ${target} (${claimId})`, at: nowIso },
+    ...(state.activities || []),
+  ].slice(0, 50);
+
+  const updated = await db.prepare('UPDATE cases SET revision = ?, state_json = ?, updated_at = ? WHERE owner_id = ? AND case_id = ? AND revision = ?')
+    .bind(state.revision, JSON.stringify(state), nowIso, row.owner_id, caseId, row.revision)
+    .run();
+  if ((updated.meta?.changes ?? 0) !== 1) {
+    throw new AttorneyCaseError('The case changed while saving your edit. Reload and retry.', 409, 'revision_conflict');
+  }
+}
+
 export async function readAssignedCaseEvidence(
   db: AttorneyCaseDb,
   store: EvidenceBlobStore | undefined,

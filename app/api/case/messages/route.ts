@@ -60,7 +60,30 @@ export async function GET(request: Request) {
       createdAt: m.created_at,
     }));
 
-    return json({ messages, assignedAttorney });
+    let draftReviews: { id: string; targetType: string; targetId: string; status: string; note: string; attorneyName: string; createdAt: number }[] = [];
+    try {
+      const { results: revRows } = await db.prepare(`
+        SELECT r.id, r.target_type, r.target_id, r.status, r.note, COALESCE(att.name, 'Attorney') AS attorney_name, r.created_at
+        FROM attorney_reviews r
+        LEFT JOIN attorneys att ON att.id = r.attorney_id
+        WHERE r.case_id = ?
+        ORDER BY r.created_at DESC
+        LIMIT 100
+      `).bind(row.case_id).all<{
+        id: string; target_type: string; target_id: string; status: string; note: string; attorney_name: string; created_at: number;
+      }>();
+      draftReviews = (revRows ?? []).map(r => ({
+        id: r.id,
+        targetType: r.target_type,
+        targetId: r.target_id,
+        status: r.status,
+        note: r.note,
+        attorneyName: r.attorney_name,
+        createdAt: r.created_at,
+      }));
+    } catch { /* ignore if reviews table unavailable */ }
+
+    return json({ messages, assignedAttorney, draftReviews });
   } catch {
     return json({ messages: [], assignedAttorney: null });
   }

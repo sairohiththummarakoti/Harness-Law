@@ -20,7 +20,7 @@ export interface Composition { id:string; version:number; selected:{criterion:st
 export interface Activity { id:string;title:string;detail:string;at:string }
 export type OnboardingGoal = 'evidence' | 'narrative' | 'review';
 export interface Onboarding { version:1;step:1|2|3|4;goal?:OnboardingGoal;completedAt?:string }
-export interface CaseState { id:string;name:string;mode:'sample'|'personal';revision:number;profile:Profile;professional:Professional;criteria:string[];documents:Evidence[];folders?:EvidenceFolder[];facts:Fact[];runs:Record<string,CriterionRun>;composition:Composition|null;compositionHistory?:Composition[];forms:Forms;activities:Activity[];consent:boolean;lastPage:string;updatedAt:string;onboarding?:Onboarding;intake?:CaseIntake }
+export interface CaseState { id:string;name:string;mode:'sample'|'personal';revision:number;profile:Profile;professional:Professional;criteria:string[];documents:Evidence[];folders?:EvidenceFolder[];facts:Fact[];runs:Record<string,CriterionRun>;composition:Composition|null;compositionHistory?:Composition[];forms:Forms;activities:Activity[];consent:boolean;lastPage:string;updatedAt:string;onboarding?:Onboarding;intake?:CaseIntake;attorneyDraftAccess?:'read_comment'|'edit' }
 export interface Blocker { id:string;title:string;detail:string;page:string }
 export const GUIDANCE_URL='https://www.uscis.gov/policy-manual/volume-6-part-f-chapter-2';
 export const CRITERIA = [
@@ -79,7 +79,7 @@ export type Action =
  | {type:'toggle_criterion';criterion:string} | {type:'association';sourceId:string;criterion:string;status:AssociationStatus} | {type:'add_document';document:Evidence} | {type:'replace_document';sourceId:string;document:Evidence} | {type:'remove_document';sourceId:string}
  | {type:'fact';id:string;value?:string;status:Fact['status'];reason?:string} | {type:'start_run';criterion:string} | {type:'finish_run';criterion:string;generation:number;outcome?:'succeeded'|'failed'} | {type:'cancel_run';criterion:string}
  | {type:'edit_claim';target:string;claimId:string;text:string} | {type:'lock_claim';target:string;claimId:string;locked:boolean} | {type:'review_claim';target:string;claimId:string;supportStatus?:SupportStatus;reviewStatus?:ReviewStatus} | {type:'undo_claim';target:string;claimId:string}
- | {type:'manual_section';criterion:string;text:string} | {type:'compose';criteria:string[]} | {type:'forms';patch:Partial<Forms>};
+ | {type:'manual_section';criterion:string;text:string} | {type:'compose';criteria:string[]} | {type:'forms';patch:Partial<Forms>} | {type:'attorney_draft_access';access:'read_comment'|'edit'};
 export function currentResult(state:CaseState,criterion:string) {return state.runs[criterion]?.result??null;}
 export function runBlockers(state:CaseState,criterion:string):string[] {
   const problems:string[]=[];
@@ -285,6 +285,10 @@ export function applyAction(state:CaseState,action:Action):CaseState {
       activity(s,'Working draft assembled',`Composition v${s.composition.version} pins ${results.length} result revisions.`);break;
     }
     case 'forms':s.forms={...s.forms,...action.patch};break;
+    case 'attorney_draft_access':
+      s.attorneyDraftAccess=action.access;
+      activity(s,'Attorney draft access updated',action.access==='edit'?'Attorney granted read, comment, and edit access to the case draft.':'Attorney access set to read and comment only.');
+      break;
   }
   return s;
 }
