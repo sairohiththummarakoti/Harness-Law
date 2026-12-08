@@ -25,6 +25,7 @@ const localBindingConfig = {
     ...(process.env.HARNESS_MAIL_FROM ? { HARNESS_MAIL_FROM: process.env.HARNESS_MAIL_FROM } : {}),
     ...(process.env.HARNESS_MAIL_API_URL ? { HARNESS_MAIL_API_URL: process.env.HARNESS_MAIL_API_URL } : {}),
     ...(process.env.HARNESS_MAIL_API_KEY ? { HARNESS_MAIL_API_KEY: process.env.HARNESS_MAIL_API_KEY } : {}),
+    ...(process.env.HARNESS_ADMIN_OWNER_EMAIL ? { HARNESS_ADMIN_OWNER_EMAIL: process.env.HARNESS_ADMIN_OWNER_EMAIL } : {}),
     ...(process.env.OPENAI_API_KEY ? { OPENAI_API_KEY: process.env.OPENAI_API_KEY } : {}),
     ...(process.env.HARNESS_MODEL ? { HARNESS_MODEL: process.env.HARNESS_MODEL } : {}),
     ...(process.env.HARNESS_WORKER_SECRET ? { HARNESS_WORKER_SECRET: process.env.HARNESS_WORKER_SECRET } : {}),
