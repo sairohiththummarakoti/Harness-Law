@@ -22,9 +22,14 @@ interface AttorneyRow {
 export async function getAttorneyAccess(db: AttorneyDatabase, user: AppUser | null): Promise<AttorneyAccess | null> {
   if (!user || !user.userId) return null;
   try {
-    const row = await db.prepare('SELECT id, user_id, name, email, status FROM attorneys WHERE user_id = ?')
+    let row = await db.prepare('SELECT id, user_id, name, email, status FROM attorneys WHERE user_id = ?')
       .bind(user.userId)
       .first<AttorneyRow>();
+    if (!row && user.email) {
+      row = await db.prepare('SELECT id, user_id, name, email, status FROM attorneys WHERE LOWER(email) = ? AND status = ?')
+        .bind(user.email.trim().toLowerCase(), 'active')
+        .first<AttorneyRow>();
+    }
     if (!row || row.status !== 'active' || !row.user_id) return null;
     return {
       attorneyId: row.id,
