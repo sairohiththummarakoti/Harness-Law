@@ -155,7 +155,7 @@ export async function readPasswordUser(db: DB, cookieHeader: string, secure = tr
   return row ? { userId: row.user_id, email: row.email, displayName: row.name.trim() || row.email, fullName: row.name.trim() || null, provider: 'password' as const } : null;
 }
 
-async function rateLimit(db: DB, key: string, limit: number, window: number, now: number) {
+export async function rateLimit(db: DB, key: string, limit: number, window: number, now: number) {
   await db.prepare('DELETE FROM auth_rate_limits WHERE bucket IN (SELECT bucket FROM auth_rate_limits WHERE window_started_at<? ORDER BY window_started_at LIMIT 100)').bind(now - 86400).run();
   const row = await db.prepare(`INSERT INTO auth_rate_limits (bucket,window_started_at,attempts) VALUES (?,?,1)
     ON CONFLICT(bucket) DO UPDATE SET

@@ -173,3 +173,15 @@ test('replacement completion uses its explicit source target and preserves other
   assert.equal(next.documents[0].id,'source-a');assert.equal(next.documents[0].version,2);
   assert.equal(next.documents[0].objectId,'new-object');assert.deepEqual(next.documents[1],s.documents[1]);
 });
+
+test('adding a draft page preserves the existing pages for that criterion', () => {
+  const state = createSampleCase();
+  const criterion = state.criteria[0];
+  const first = applyAction(state, { type: 'manual_section', criterion, text: 'First page.' });
+  const prior = first.runs[criterion].result!.claims;
+  const next = applyAction(first, { type: 'manual_section', criterion, text: 'Additional page.', append: true });
+  const pages = next.runs[criterion].result!.claims;
+  assert.deepEqual(pages.slice(0, -1), prior);
+  assert.equal(pages.at(-1)?.text, 'Additional page.');
+  assert.equal(caseSchema.safeParse(next).success, true);
+});

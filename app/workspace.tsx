@@ -100,6 +100,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   // Location changes are UI state, separate from saved case edits.
   const [routePage, setRoutePage] = useState<string | null>(initialPage ? normalizeWorkspacePage(initialPage) : showOverview ? "dashboard" : null);
   const routePageRef = useRef(routePage);
+  const draftReturnPage = useRef("dashboard");
   const [parentPage, setParentPage] = useState("criteria");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>(user && !forceSample ? "loading" : "sample");
   const [saveMessage, setSaveMessage] = useState("");
@@ -274,6 +275,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     const from = next.startsWith("criterion:") ? (page.startsWith("criterion:") ? parentPage : page) : undefined;
     const href = workspaceHref(next, stateRef.current.mode === "sample", from, evidenceCriterion);
     if (window.location.pathname + window.location.search !== href) window.history.pushState(window.history.state, "", href);
+    if (next === "draft" && page !== "draft") draftReturnPage.current = page;
     routePageRef.current = next; setRoutePage(next); setParentPage(from ?? "criteria");
     if (next === "evidence") {
       setEvidenceFilter(evidenceFilterFromSearch(new URL(href, window.location.origin).search));
@@ -794,23 +796,16 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   }
 
   function draftScreen() {
-    const composition = state.composition;
     const claimReviews = draftReviews
       .filter(r => r.targetType === "claim")
       .map(r => ({ id: r.id, targetId: r.targetId, authorName: r.attorneyName, status: r.status, note: r.note, createdAt: r.createdAt }));
 
     return <>
-      <div className="page-heading">
-        <div><span className="eyebrow">06 · SHAPE YOUR STORY</span><h1>Case draft</h1><p className="title-subtitle">Draft, polish, and collaborate with your attorney in one distraction-free workspace.</p></div>
-        {composition && <div className="heading-actions"><button className="button secondary" onClick={downloadDraft}><ArrowDownToLine size={16} />Download draft</button></div>}
-      </div>
-      <nav className="case-draft-tabs" aria-label="Case draft views">
-        <button className={page === "composition" ? "active" : ""} aria-current={page === "composition" ? "page" : undefined} onClick={() => navigate("composition")}>Choose sections</button>
-        <button className={page === "draft" ? "active" : ""} aria-current={page === "draft" ? "page" : undefined} onClick={() => navigate("draft")}>Working draft</button>
-      </nav>
-
       <GrammarlyDraftEditor
         role="petitioner"
+        onBack={() => navigate(draftReturnPage.current)}
+        onChooseCriteria={() => navigate("criteria")}
+        onChooseSections={() => navigate("composition")}
         caseState={state}
         comments={claimReviews}
         onSaveClaimEdit={(target, claimId, text) => {
@@ -830,7 +825,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
           notify("Marked applicant reviewed.");
         }}
         onAddManualSection={(criterion, text) => {
-          dispatch({ type: "manual_section", criterion, text });
+          dispatch({ type: "manual_section", criterion, text, append: true });
           notify(`Added manual section for ${criterion}.`);
         }}
         onOpenEvidence={sourceId => setModal({ kind: "evidence", sourceId })}
@@ -876,7 +871,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     return <><div className="page-heading"><div><span className="eyebrow">YOUR WORKSPACE, YOUR CONTROL</span><h1>Workspace settings</h1><p className="title-subtitle">A clear view of how this workspace works.</p></div></div><div className="settings-grid"><section className="panel"><div className="panel-header"><h2>Service availability</h2><Settings2 size={19} /></div><div className="panel-body"><div className="summary-line"><span>Case save & recovery</span><Pill tone={user ? "green" : "gray"}>{user ? "Connected" : "Sign-in required"}</Pill></div><div className="summary-line"><span>Private file storage</span><Pill tone="amber">Quarantine only</Pill></div>{["Evidence safety scanning & extraction", "AI criterion processing", "Approved production rules", "Official form templates", "Final packet assembly"].map(label => <div className="summary-line" key={label}><span>{label}</span><Pill tone="amber">Not connected</Pill></div>)}<p className="field-help">Fictional sample runs demonstrate status and version handling. Personal documents are never sent to an external AI provider by this release.</p></div></section><section className="panel"><div className="panel-header"><h2>Privacy & consent</h2><ShieldCheck size={19} /></div><div className="panel-body"><p>Your case and uploaded evidence are saved privately to your authenticated account. Consent is recorded once during signup.</p><p>Server safety scanning, evidence extraction, and external AI processing are not connected in this release. Uploading a file does not mark it verified.</p><p>Site analytics measure visits, devices, and approximate locations without including your case answers or document contents. <a className="link-button" href="/privacy">Read our privacy notice</a></p>{privacyPreferences()}</div></section><section className="panel"><div className="panel-header"><h2>Optional attorney review</h2><UsersRound size={19} /></div><div className="panel-body"><p>A qualified attorney can help assess the record and your circumstances. Attorney engagement, invitations, and secure sharing are not connected in this release.</p><p>No attorney has been invited or engaged through this workspace. Applicant self-review and working-draft downloads remain available.</p><button className="button secondary small" onClick={downloadDraft}><ArrowDownToLine size={15} />Download for your own review</button></div></section><section className="panel"><div className="panel-header"><h2>Your case</h2><FolderOpen size={19} /></div><div className="panel-body"><Field label="Case name" value={state.name} onChange={name => dispatch({ type: "rename", name })} /><p className="field-help">{isSample ? "Sample changes stay in this browser session. Sign in to create a private saved case." : "You can bookmark any workspace section and use Back or Forward to return to it."}</p><div className="inline-actions">{user && state.mode === "personal" && <button className="button secondary small" onClick={exploreSample}>Explore fictional sample</button>}{forceSample && user ? <a className="button secondary small" href="/workspace">Open my personal case</a> : user ? <button className="button danger small" onClick={() => setModal({ kind: "reset" })}>Start a new personal case</button> : <a className="button primary small" href="/signup">Sign in to save<ChevronRight size={14} /></a>}<button className="link-button" onClick={downloadLocal}>Export local case copy</button></div></div></section></div></>;
   }
 
-  return <div className={`app-shell ${mobileOpen ? "nav-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${evidenceSetup ? "evidence-setup-shell" : ""}`}>
+  return <div className={`app-shell ${page === "draft" ? "draft-workspace" : ""} ${mobileOpen ? "nav-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${evidenceSetup ? "evidence-setup-shell" : ""}`}>
     <AnalyticsTracker page={isSample ? 'workspace/sample' : `workspace/${page}`} />
     <a className="skip-link" href="#main-content">Skip to content</a>
     {mobileOpen && <button className="nav-overlay" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}

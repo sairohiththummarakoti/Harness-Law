@@ -16,11 +16,11 @@ const REVIEW_STATUS_LABELS: { value: EvidenceReviewStatus; label: string }[] = [
 ];
 
 const COLORS: { id: EvidenceAnnotationRecord["color"]; hex: string }[] = [
-  { id: "blue", hex: "#3b82f6" },
-  { id: "red", hex: "#f43f5e" },
-  { id: "green", hex: "#10b981" },
-  { id: "amber", hex: "#f59e0b" },
-  { id: "violet", hex: "#8b5cf6" },
+  { id: "blue", hex: "#788d9b" },
+  { id: "red", hex: "#a47672" },
+  { id: "green", hex: "#788d79" },
+  { id: "amber", hex: "#ac9673" },
+  { id: "violet", hex: "#928897" },
 ];
 
 export default function EvidenceReviewSystem({

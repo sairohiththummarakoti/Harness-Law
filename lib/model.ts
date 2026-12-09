@@ -79,7 +79,7 @@ export type Action =
  | {type:'toggle_criterion';criterion:string} | {type:'association';sourceId:string;criterion:string;status:AssociationStatus} | {type:'add_document';document:Evidence} | {type:'replace_document';sourceId:string;document:Evidence} | {type:'remove_document';sourceId:string}
  | {type:'fact';id:string;value?:string;status:Fact['status'];reason?:string} | {type:'start_run';criterion:string} | {type:'finish_run';criterion:string;generation:number;outcome?:'succeeded'|'failed'} | {type:'cancel_run';criterion:string}
  | {type:'edit_claim';target:string;claimId:string;text:string} | {type:'lock_claim';target:string;claimId:string;locked:boolean} | {type:'review_claim';target:string;claimId:string;supportStatus?:SupportStatus;reviewStatus?:ReviewStatus} | {type:'undo_claim';target:string;claimId:string}
- | {type:'manual_section';criterion:string;text:string} | {type:'compose';criteria:string[]} | {type:'forms';patch:Partial<Forms>} | {type:'attorney_draft_access';access:'read_comment'|'edit'};
+ | {type:'manual_section';criterion:string;text:string;append?:boolean} | {type:'compose';criteria:string[]} | {type:'forms';patch:Partial<Forms>} | {type:'attorney_draft_access';access:'read_comment'|'edit'};
 export function currentResult(state:CaseState,criterion:string) {return state.runs[criterion]?.result??null;}
 export function runBlockers(state:CaseState,criterion:string):string[] {
   const problems:string[]=[];
@@ -269,10 +269,10 @@ export function applyAction(state:CaseState,action:Action):CaseState {
       if(!s.criteria.includes(action.criterion)||!action.text.trim())break;
       const r=s.runs[action.criterion]??emptyRun(action.criterion);s.runs[action.criterion]=r;
       const prior=r.result;if(prior)r.history.unshift(structuredClone(prior));
-      const locked=prior?.claims.filter(c=>c.locked).map(c=>structuredClone(c))||[];
+      const retained=prior?.claims.filter(c=>action.append||c.locked).map(c=>structuredClone(c))||[];
       const claim:Claim={id:uid(`claim-${action.criterion}`),text:action.text.trim(),citations:[],supportStatus:'evidence_missing',reviewStatus:'unreviewed',locked:false,revision:1,history:[]};
       r.generation++;r.status='succeeded';r.stage='Manual section prepared';r.error=undefined;
-      r.result={id:uid(`result-${action.criterion}`),criterion:action.criterion,revision:(prior?.revision||0)+1,sourceVersions:prior?.sourceVersions||[],claims:[...locked,claim],stale:false,createdAt:now(),moduleVersion:'manual-1.0',ruleVersion:'not-assessed'};
+      r.result={id:uid(`result-${action.criterion}`),criterion:action.criterion,revision:(prior?.revision||0)+1,sourceVersions:prior?.sourceVersions||[],claims:[...retained,claim],stale:false,createdAt:now(),moduleVersion:'manual-1.0',ruleVersion:'not-assessed'};
       invalidateComposition(s,[action.criterion]);
       activity(s,'Manual section prepared',`${action.criterion}. The new claim needs documentary evidence and review.`);break;
     }

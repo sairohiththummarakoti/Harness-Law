@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  Bold, Check, CheckCircle2, Download, Eraser, FileText, History, Italic, Link2, List, Lock,
-  MessageSquare, PanelLeft, Plus, Quote, Scale, Send, Share2, ShieldCheck, Sparkles, Type, Underline, Unlock, X,
+  Bold, Check, CheckCircle2, Download, Eraser, FileText, FolderOpen, History, ArrowLeft, Italic, List, Lock,
+  MessageSquare, PanelLeft, Plus, Quote, Scale, Send, Share2, ShieldCheck, Type, Underline, Unlock, X,
 } from "lucide-react";
-import { CRITERIA, type CaseState, type Claim, type Evidence } from "@/lib/model";
+import { CRITERIA, type CaseState, type Claim } from "@/lib/model";
+import { DraftFrame, DraftTextArea, WritingTools } from "./draft-studio";
 import styles from "./grammarly-draft-editor.module.css";
 
 export interface DraftCommentItem {
@@ -25,7 +26,7 @@ export interface DraftPageEntry {
   claim: Claim;
 }
 
-type DrawerTab = "comments" | "ai" | "citations" | "score" | "history" | null;
+type DrawerTab = "comments" | "score" | "history" | null;
 
 interface GrammarlyDraftEditorProps {
   role: "petitioner" | "attorney";
@@ -40,6 +41,9 @@ interface GrammarlyDraftEditorProps {
   onMarkApplicantReviewed?: (target: string, claimId: string) => void;
   onAddManualSection?: (criterion: string, text: string) => void;
   onOpenEvidence?: (sourceId: string) => void;
+  onChooseCriteria?: () => void;
+  onBack?: () => void;
+  onChooseSections?: () => void;
   onDownload?: () => void;
 }
 
@@ -56,7 +60,7 @@ export function GrammarlyDraftEditor({
   onMarkApplicantReviewed,
   onAddManualSection,
   onOpenEvidence,
-  onDownload,
+  onBack, onChooseCriteria, onChooseSections, onDownload,
 }: GrammarlyDraftEditorProps) {
   const entries = useMemo<DraftPageEntry[]>(() => {
     const out: DraftPageEntry[] = [];
@@ -89,19 +93,30 @@ export function GrammarlyDraftEditor({
   }, [caseState]);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [drawer, setDrawer] = useState<DrawerTab>("comments");
+  useEffect(() => { if (window.matchMedia("(max-width: 760px)").matches) setSidebarOpen(false); }, []);
+  const [drawer, setDrawer] = useState<DrawerTab>(null);
   const [selectedKey, setSelectedKey] = useState<string>(entries[0]?.key || "");
   const [draftText, setDraftText] = useState("");
   const [dirty, setDirty] = useState(false);
   const [commentText, setCommentText] = useState("");
-  const [aiQuery, setAiQuery] = useState("");
-  const [aiSuggestion, setAiSuggestion] = useState("");
   const [newCrit, setNewCrit] = useState(caseState.criteria[0] || "C05");
   const [showNewPage, setShowNewPage] = useState(false);
   const [showSlashMenu, setShowSlashMenu] = useState(false);
-  const [citeDocId, setCiteDocId] = useState(caseState.documents[0]?.id || "");
-  const [citePage, setCitePage] = useState(1);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const pendingPage = useRef<{criterion: string; known: Set<string>} | null>(null);
+  function addPage(text: string) {
+    if (!onAddManualSection || !caseState.criteria.includes(newCrit)) return;
+    if (dirty && !window.confirm("Discard unsaved edits and open a new page?")) return;
+    pendingPage.current = { criterion: newCrit, known: new Set(entries.map(entry => entry.key)) };
+    onAddManualSection(newCrit, text);
+  }
+  useEffect(() => {
+    const pending = pendingPage.current;
+    if (!pending) return;
+    const created = entries.find(entry => entry.target === pending.criterion && !pending.known.has(entry.key));
+    if (created) { pendingPage.current = null; setSelectedKey(created.key); }
+  }, [entries]);
 
   const active = entries.find(e => e.key === selectedKey) ?? entries[0] ?? null;
 
@@ -128,15 +143,13 @@ export function GrammarlyDraftEditor({
     return Math.round((ready / entries.length) * 100);
   }, [entries]);
 
-  const wordCount = useMemo(() => {
-    const trimmed = draftText.trim();
-    return trimmed ? trimmed.split(/\s+/).length : 0;
-  }, [draftText]);
+  const characters = Array.from(draftText).length;
+  const pageNumber = active ? entries.indexOf(active) + 1 : 1;
 
   const activeComments = useMemo(() => {
     if (!active) return comments;
     const matching = comments.filter(c => c.targetId === active.claim.id);
-    return matching.length ? matching : comments;
+    return matching;
   }, [comments, active]);
 
   function applyFormat(prefix: string, suffix = "") {
@@ -164,21 +177,6 @@ export function GrammarlyDraftEditor({
     setShowSlashMenu(false);
   }
 
-  function runAiHelper(prompt: string) {
-    const q = prompt.trim() || "Strengthen legal phrasing and USCIS alignment";
-    const critInfo = active ? CRITERIA.find(c => c.id === active.criterionId) : null;
-    const docList = caseState.documents.slice(0, 3);
-    const suggested = [
-      `${caseState.profile.fullName || "Petitioner"} satisfies ${critInfo ? `${critInfo.id} (${critInfo.title})` : "the regulatory standard"} under 8 C.F.R. § 204.5(h)(3).`,
-      docList.length
-        ? `This assertion is corroborated by ${docList.map(d => `[Exhibit ${d.exhibit} · ${d.name} · v${d.version} · p.1]`).join(", ")}.`
-        : "Attach supporting exhibits in Evidence library to ground this claim.",
-      `Focus (${q}): Emphasize objective third-party recognition, selectivity metrics, and measurable field-wide impact.`,
-    ].join("\n\n");
-    setAiSuggestion(suggested);
-    setDrawer("ai");
-  }
-
   function handleTextareaChange(value: string) {
     setDraftText(value);
     setDirty(true);
@@ -193,17 +191,13 @@ export function GrammarlyDraftEditor({
     setCommentText("");
   }
 
-  function insertSelectedCitation() {
-    const doc: Evidence | undefined = caseState.documents.find(d => d.id === citeDocId);
-    if (!doc) return;
-    insertTextAtCursor(`[Exhibit ${doc.exhibit} · ${doc.name} · v${doc.version} · p.${citePage}]`);
-  }
-
   return (
+    <DraftFrame compact title="Case draft">
     <div className={`${styles.shell} ${!sidebarOpen ? styles.shellCollapsed : ""}`}>
       {/* LEFT SIDEBAR: Pages / Draft Sections */}
       {sidebarOpen && (
         <aside className={styles.pagesRail} aria-label="Draft pages">
+          {onBack && <button type="button" className={styles.backBtn} title="Back to workspace" aria-label="Back to workspace" onClick={onBack}><ArrowLeft size={17}/> Back</button>}
           <div className={styles.docHeaderRow}>
             <FileText size={15} />
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -223,7 +217,8 @@ export function GrammarlyDraftEditor({
                   key={entry.key}
                   type="button"
                   className={`${styles.pageItem} ${active?.key === entry.key ? styles.pageItemActive : ""}`}
-                  onClick={() => setSelectedKey(entry.key)}
+                  aria-current={active?.key === entry.key ? "page" : undefined}
+                  onClick={() => { if (!dirty || active?.key === entry.key || window.confirm("Discard unsaved edits to this section?")) setSelectedKey(entry.key); }}
                 >
                   <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                     <FileText size={13} />
@@ -240,7 +235,7 @@ export function GrammarlyDraftEditor({
               <button
                 type="button"
                 className={styles.newPageBtn}
-                onClick={() => setShowNewPage(s => !s)}
+                onClick={() => caseState.criteria.length ? setShowNewPage(s => !s) : onChooseCriteria?.()}
               >
                 <Plus size={14} /> New page
               </button>
@@ -251,7 +246,7 @@ export function GrammarlyDraftEditor({
                     onChange={e => setNewCrit(e.target.value)}
                     style={{ padding: "5px 6px", fontSize: 12, borderRadius: 4, border: "1px solid #d1d5db" }}
                   >
-                    {CRITERIA.map(c => (
+                    {CRITERIA.filter(c => caseState.criteria.includes(c.id)).map(c => (
                       <option key={c.id} value={c.id}>{c.id} · {c.shortTitle}</option>
                     ))}
                   </select>
@@ -261,9 +256,8 @@ export function GrammarlyDraftEditor({
                     style={{ justifyContent: "center" }}
                     onClick={() => {
                       const crit = CRITERIA.find(c => c.id === newCrit);
-                      onAddManualSection(
-                        newCrit,
-                        `${caseState.profile.fullName || "Petitioner"} satisfies ${crit?.title || newCrit} under 8 C.F.R. § 204.5(h)(3).`,
+                      addPage(
+                        `Evidence supporting ${crit?.shortTitle || newCrit}`,
                       );
                       setShowNewPage(false);
                     }}
@@ -274,6 +268,7 @@ export function GrammarlyDraftEditor({
               )}
             </>
           )}
+          {onChooseSections && <button type="button" className={styles.chooseBtn} onClick={onChooseSections}><FolderOpen size={16}/>Choose sections</button>}
         </aside>
       )}
 
@@ -285,8 +280,9 @@ export function GrammarlyDraftEditor({
               type="button"
               className={styles.iconBtn}
               onClick={() => setSidebarOpen(o => !o)}
-              title="Toggle pages sidebar"
-              aria-label="Toggle pages sidebar"
+              title="Show or hide draft sections"
+              aria-expanded={sidebarOpen}
+              aria-label="Show or hide draft sections"
             >
               <PanelLeft size={16} />
             </button>
@@ -342,12 +338,7 @@ export function GrammarlyDraftEditor({
         <div className={styles.canvasScroll}>
           {active ? (
             <div className={styles.canvasInner}>
-              <input
-                className={styles.sectionHeadingInput}
-                value={active.label}
-                readOnly
-                aria-label="Section title"
-              />
+              <h1 className={styles.sectionHeadingInput}>{active.label}</h1>
 
               <div className={styles.metaChips}>
                 <span className={styles.statusBadge}>Revision {active.claim.revision}</span>
@@ -367,7 +358,8 @@ export function GrammarlyDraftEditor({
                 )}
               </div>
 
-              <textarea
+              <DraftTextArea
+                aria-label="Draft section text"
                 ref={textareaRef}
                 className={styles.editorTextarea}
                 value={draftText}
@@ -375,14 +367,6 @@ export function GrammarlyDraftEditor({
                 onChange={e => handleTextareaChange(e.target.value)}
                 placeholder="Start typing or insert using /"
               />
-
-              {showSlashMenu && canEdit && (
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: 8, background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 6 }}>
-                  <button type="button" className={styles.actionChip} onClick={() => insertTextAtCursor("Under Kazarian v. USCIS, 596 F.3d 1115 (9th Cir. 2010), ")}>+ Kazarian Standard</button>
-                  <button type="button" className={styles.actionChip} onClick={() => insertTextAtCursor("8 C.F.R. § 204.5(h)(3)")}>+ 8 C.F.R. Citation</button>
-                  <button type="button" className={styles.actionChip} onClick={() => insertSelectedCitation()}>+ Current Exhibit</button>
-                </div>
-              )}
 
               {active.claim.citations.length > 0 && (
                 <div className={styles.citationStrip}>
@@ -393,6 +377,7 @@ export function GrammarlyDraftEditor({
                         key={`${cit.sourceId}-${idx}`}
                         type="button"
                         className={styles.citationChip}
+                        data-open-evidence
                         onClick={() => onOpenEvidence?.(cit.sourceId)}
                       >
                         <Quote size={11} /> Exhibit {doc?.exhibit || cit.sourceId} · p.{cit.page}
@@ -403,61 +388,43 @@ export function GrammarlyDraftEditor({
               )}
             </div>
           ) : (
-            <div className={styles.canvasInner} style={{ paddingTop: 40, color: "#6b7280", textAlign: "center" }}>
-              <p>Start typing or add a section from the left Pages panel to begin your EB-1A case draft.</p>
+            <div className={styles.canvasInner}>
+              <h1 className={styles.sectionHeadingInput}>Untitled page</h1>
+              {!caseState.criteria.length && onChooseCriteria && <button type="button" className={styles.actionChip} onClick={onChooseCriteria}>Choose a criterion to start writing</button>}
+              {onAddManualSection && caseState.criteria.length > 0 ? <DraftTextArea aria-label="New draft text" className={styles.editorTextarea}
+                placeholder="Start typing your first page..." value={draftText} onChange={e => setDraftText(e.target.value)} /> : <p>No draft sections yet.</p>}
+              {onAddManualSection && caseState.criteria.length > 0 && <label>Criterion <select value={newCrit} onChange={e => setNewCrit(e.target.value)}>{CRITERIA.filter(c => caseState.criteria.includes(c.id)).map(c => <option key={c.id} value={c.id}>{c.shortTitle}</option>)}</select>
+              <button type="button" className={styles.savePrimaryBtn} disabled={!draftText.trim()} onClick={() => addPage(draftText.trim())}>Save first page</button></label>}
             </div>
           )}
         </div>
 
-        {/* Quick writing blocks row above bottom bar */}
-        {active && (
-          <div className={styles.quickActionsRow}>
-            <button type="button" className={styles.actionChip} disabled={!canEdit} onClick={() => setShowSlashMenu(s => !s)}>
-              <Type size={13} /> Insert writing blocks
-            </button>
-            <button type="button" className={styles.actionChip} onClick={() => setDrawer("citations")}>
-              <Link2 size={13} /> Cite exhibit
-            </button>
-            <button type="button" className={`${styles.actionChip} ${styles.actionChipMint}`} onClick={() => runAiHelper("Draft strong EB-1A argument")}>
-              <Sparkles size={13} /> Draft section
-            </button>
-            <button type="button" className={`${styles.actionChip} ${styles.actionChipMint}`} onClick={() => runAiHelper("Check evidence gaps and polish phrasing")}>
-              <Sparkles size={13} /> Refine wording
-            </button>
-          </div>
-        )}
+              {showSlashMenu && canEdit && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: 8, background: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: 6 }}>
+                  <button type="button" className={styles.actionChip} onClick={() => insertTextAtCursor("Under Kazarian v. USCIS, 596 F.3d 1115 (9th Cir. 2010), ")}>+ Kazarian Standard</button>
+                  <button type="button" className={styles.actionChip} onClick={() => insertTextAtCursor("8 C.F.R. § 204.5(h)(3)")}>+ 8 C.F.R. Citation</button>
+                </div>
+              )}
 
         {/* Bottom Floating Grammarly Pill Bar */}
         <footer className={styles.bottomBar}>
-          <span className={styles.wordPill}>{wordCount} {wordCount === 1 ? "word" : "words"}</span>
+          <span className={styles.documentStatus}>
+            <span>Page {pageNumber} of {Math.max(1, entries.length)}</span>
+            <span>{characters.toLocaleString()} characters</span>
+          </span>
 
           <div className={styles.pillBar} role="toolbar" aria-label="Formatting">
+            <button type="button" className={styles.fmtBtn} disabled={!canEdit} aria-expanded={showSlashMenu} onClick={() => setShowSlashMenu(open => !open)} title="Writing blocks">/</button>
             <button type="button" className={styles.fmtBtn} disabled={!canEdit} onClick={() => applyFormat("## ", "")} title="Heading"><Type size={14} /></button>
             <button type="button" className={styles.fmtBtn} disabled={!canEdit} onClick={() => applyFormat("**", "**")} title="Bold"><Bold size={14} /></button>
             <button type="button" className={styles.fmtBtn} disabled={!canEdit} onClick={() => applyFormat("*", "*")} title="Italic"><Italic size={14} /></button>
             <button type="button" className={styles.fmtBtn} disabled={!canEdit} onClick={() => applyFormat("__", "__")} title="Underline"><Underline size={14} /></button>
             <button type="button" className={styles.fmtBtn} disabled={!canEdit} onClick={() => applyFormat("\n• ", "")} title="Bullet"><List size={14} /></button>
-            <button type="button" className={styles.fmtBtn} onClick={() => setDrawer("citations")} title="Link Exhibit"><Link2 size={14} /></button>
             <button type="button" className={styles.fmtBtn} disabled={!canEdit} onClick={() => { if (active) { setDraftText(active.claim.text); setDirty(false); } }} title="Reset unsaved edits"><Eraser size={14} /></button>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <form
-              className={styles.askAiForm}
-              onSubmit={e => {
-                e.preventDefault();
-                runAiHelper(aiQuery);
-              }}
-            >
-              <Sparkles size={14} color="#11a683" />
-              <input
-                className={styles.askAiInput}
-                placeholder="Ask AI..."
-                value={aiQuery}
-                onChange={e => setAiQuery(e.target.value)}
-              />
-            </form>
-
+            <span aria-live="polite">{dirty ? "Unsaved edits" : ""}</span>
             {canEdit && active && dirty && (
               <button
                 type="button"
@@ -465,7 +432,6 @@ export function GrammarlyDraftEditor({
                 disabled={busy || !draftText.trim()}
                 onClick={() => {
                   void onSaveClaimEdit(active.target, active.claim.id, draftText);
-                  setDirty(false);
                 }}
               >
                 <Check size={14} /> Save edit
@@ -482,8 +448,6 @@ export function GrammarlyDraftEditor({
             <div className={styles.drawerTitle}>
               <span>
                 {drawer === "comments" ? `Comments (${activeComments.length})`
-                  : drawer === "ai" ? "AI Writing Assistant"
-                  : drawer === "citations" ? "Exhibit Citations"
                   : drawer === "score" ? "Review & Approval"
                   : "Revision History"}
               </span>
@@ -528,53 +492,6 @@ export function GrammarlyDraftEditor({
                   </form>
                 )}
               </>
-            )}
-
-            {drawer === "ai" && (
-              <div style={{ display: "grid", gap: 10 }}>
-                <p style={{ fontSize: 12, color: "#6b7280", margin: 0 }}>
-                  Advisory drafting suggestions grounded in your case evidence. Nothing is saved until you insert and save.
-                </p>
-                <button type="button" className={styles.actionChip} onClick={() => runAiHelper("Strengthen USCIS plain-language compliance")}>
-                  <Sparkles size={13} /> Check USCIS Criteria Standard
-                </button>
-                {aiSuggestion && (
-                  <div className={styles.commentCard}>
-                    <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontFamily: "inherit", fontSize: 12.5 }}>{aiSuggestion}</pre>
-                    {canEdit && (
-                      <button type="button" className={styles.savePrimaryBtn} onClick={() => insertTextAtCursor(aiSuggestion)}>
-                        Insert into Draft
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {drawer === "citations" && (
-              <div style={{ display: "grid", gap: 8 }}>
-                <label style={{ fontSize: 12, fontWeight: 600 }}>Evidence Exhibit</label>
-                <select
-                  value={citeDocId}
-                  onChange={e => setCiteDocId(e.target.value)}
-                  style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", fontSize: 12.5 }}
-                >
-                  {caseState.documents.map(d => (
-                    <option key={d.id} value={d.id}>Exhibit {d.exhibit} · {d.name} (v{d.version})</option>
-                  ))}
-                </select>
-                <label style={{ fontSize: 12, fontWeight: 600 }}>Page Number</label>
-                <input
-                  type="number"
-                  min={1}
-                  value={citePage}
-                  onChange={e => setCitePage(Math.max(1, Number(e.target.value) || 1))}
-                  style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid #d1d5db", fontSize: 12.5 }}
-                />
-                <button type="button" className={styles.savePrimaryBtn} disabled={!canEdit || !caseState.documents.length} onClick={insertSelectedCitation}>
-                  Insert Deterministic Citation
-                </button>
-              </div>
             )}
 
             {drawer === "score" && active && (
@@ -638,6 +555,9 @@ export function GrammarlyDraftEditor({
           </aside>
         )}
 
+        {active && <WritingTools key={caseState.id + active.key} text={draftText} editable={canEdit && !busy}
+          documents={caseState.documents} onReplace={handleTextareaChange} covered={!!drawer} onToolOpen={() => setDrawer(null)}
+          onInsert={(doc, page) => insertTextAtCursor(`[Exhibit ${doc.exhibit} · ${doc.name} · v${doc.version} · p.${page}]`)} />}
         <nav className={styles.rightRail} aria-label="Editor tools">
           <button
             type="button"
@@ -647,22 +567,6 @@ export function GrammarlyDraftEditor({
           >
             <MessageSquare size={17} />
             {activeComments.length > 0 && <span className={styles.railDot} />}
-          </button>
-          <button
-            type="button"
-            className={`${styles.railBtn} ${drawer === "ai" ? styles.railBtnActive : ""}`}
-            onClick={() => setDrawer(d => d === "ai" ? null : "ai")}
-            title="AI Writing Assistant"
-          >
-            <Sparkles size={17} />
-          </button>
-          <button
-            type="button"
-            className={`${styles.railBtn} ${drawer === "citations" ? styles.railBtnActive : ""}`}
-            onClick={() => setDrawer(d => d === "citations" ? null : "citations")}
-            title="Exhibit Citations"
-          >
-            <Quote size={17} />
           </button>
           <button
             type="button"
@@ -683,5 +587,6 @@ export function GrammarlyDraftEditor({
         </nav>
       </div>
     </div>
+    </DraftFrame>
   );
 }

@@ -1,0 +1,76 @@
+.frame {
+  position: relative; inset: auto; display: block; box-sizing: border-box;
+  width: 100%; max-width: none; margin: 0; padding: 0;
+  color: #263a35; background: #f6f7f5; border: 1px solid #ccd5ce;
+  border-radius: 12px; font-family: var(--font-brand-sans), system-ui, sans-serif;
+  container-type: inline-size;
+}
+.frame:modal {
+  position: fixed; inset: 0; width: 100%; height: 100dvh; max-height: none;
+  border: 0; border-radius: 0; overflow: auto; overscroll-behavior: contain;
+}
+.frameHead {
+  position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; padding: 12px clamp(12px, 3%, 32px); background: #f7f8f6;
+  border-bottom: 1px solid #dce2db; border-radius: inherit;
+}
+.frameHead strong { font: 500 1.35rem/1.2 Georgia, serif; }
+.frameHead button, .tools button {
+  display: inline-flex; gap: 7px; align-items: center; justify-content: center; padding: 7px 11px;
+  min-height: 36px; border-radius: 7px; color: #354940; background: white;
+  border: 1px solid #cbd4cd; font: 600 .875rem/1.3 var(--font-brand-sans), system-ui, sans-serif; cursor: pointer;
+}
+.frameHead button:hover, .tools button:hover:enabled, .tools button[aria-pressed="true"] { background: #e5ece7; border-color: #a8b9ae; }
+.tools button:disabled { opacity: .5; cursor: default; }
+.tools { padding: 12px 16px; color: #293932; background: #f7f8f6; font: 400 .93rem/1.5 var(--font-brand-sans), system-ui, sans-serif; }
+.toolRow { display: flex; gap: 6px; flex-wrap: wrap; }
+.panel { position: relative; margin-top: 12px; padding: 14px 44px 14px 14px; border: 1px solid #d3dbd5; border-radius: 8px; background: #fff; display: grid; gap: 8px; justify-items: start; }
+.panel p, .panel ul { margin: 0; }
+.panel input { display: block; margin-top: 4px; width: 100%; color: #25382c; background: white; padding: 7px; border-radius: 5px; border: 1px solid #aebbb1; font: inherit; }
+.panel label { width: min(100%, 430px); }
+.panel input[type="number"] { width: 6rem; }
+.panel .close { position: absolute; top: 6px; right: 6px; border: 0; padding: 5px; }
+.panel ul { list-style: none; padding: 0; width: 100%; max-height: 14rem; overflow-y: auto; }
+.panel li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #e3e8e2; overflow-wrap: anywhere; }
+.preview { white-space: pre-wrap; max-height: 18rem; overflow: auto; padding: 12px; background: #f4f6f3; }
+.compact { border: 0; border-radius: 0; background: white; }
+.compact .frameHead { position: absolute; inset: 10px 72px auto auto; background: transparent; border: 0; padding: 0; }
+.compact .frameHead button { width: 36px; padding: 0; border-color: transparent; }
+.compact .tools { background: white; padding: 8px 16px; position: relative; z-index: 1; }
+.compact .toolRow { justify-content: center; }
+.compact .toolRow button { background: #edf2ee; border-color: transparent; color: #345548; border-radius: 24px; padding: 10px 16px; }
+.compact .toolRow button[aria-pressed=true] { background: #dde9df; }
+.compact .panel { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); width: min(92%,520px); max-height: 49dvh; overflow-y: auto; box-shadow: 0 8px 28px #21352a16; }
+@container (max-width: 760px) {
+  .compact .frameHead { right: 8px; }
+  .compact .toolRow button { padding: 6px 9px; font-size: .8rem; }
+}
+
+/* The mirror tracks wrapping, font changes and trailing blank lines at the actual editing width. */
+.writingSurface { position: relative; min-width: 0; width: 100%; flex: 1 0 auto; }
+.textMeasure, .writingSurface > textarea {
+  box-sizing: border-box; width: 100%; margin: 0; padding: .25em 0 1em;
+  font: inherit; letter-spacing: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
+  tab-size: 4; border: 0;
+}
+.textMeasure { visibility: hidden; pointer-events: none; user-select: none; }
+.writingSurface > textarea {
+  position: absolute; inset: 0; height: 100%; resize: none; overflow: hidden;
+  color: inherit; background: transparent; border-radius: 0;
+}
+.frame .writingSurface > textarea:focus-visible {
+  outline: none; box-shadow: inset 2px 0 #8da399;
+}
+.writingSurface > textarea, .textMeasure { padding-left: .5rem; }
+
+.compact .frameHead { right: 118px; }
+.compact .tools { width: 100%; padding: 4px; background: transparent; position: static; }
+.compact .toolRow { flex-direction: column; gap: 6px; }
+.compact .toolRow button { flex-direction: column; border: 1px solid #c1daca; border-radius: 10px; padding: 8px 4px; background: #fff; color: #185e46; font-size: .8rem; }
+.compact .toolRow button[aria-pressed=true] { background: #146a4d; color: white; }
+.compact .panel { left: auto; right: 100%; bottom: auto; top: 58px; width: min(330px,75cqw); transform: none; max-height: calc(100% - 74px); z-index: 5; }
+@container (max-width: 760px) {
+  .compact .frameHead { right: 48px; }
+  .compact .toolRow button span { display: none; }
+  .compact .toolRow button { padding: 5px; }
+}

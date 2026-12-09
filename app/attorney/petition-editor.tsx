@@ -14,6 +14,7 @@ import type {
   PetitionSectionRecord,
   PortalCaseItem,
 } from "@/lib/attorney/portal";
+import { DraftFrame, DraftTextArea, WritingTools } from "@/components/draft-studio";
 import styles from "./attorney.module.css";
 
 function xmlEscape(text: string): string {
@@ -161,8 +162,6 @@ export default function PetitionEditor({
   const [targetCriterion, setTargetCriterion] = useState(selectedCase.state.criteria[0] || "C05");
 
   // Deterministic citation picker state
-  const [citeDocId, setCiteDocId] = useState("");
-  const [citePage, setCitePage] = useState(1);
   const [compareVersionId, setCompareVersionId] = useState<string>("");
 
   function buildAiOutline(): PetitionSectionRecord[] {
@@ -265,7 +264,6 @@ export default function PetitionEditor({
       setSections(outline);
       setActiveSecId(outline[0]?.id || "");
     }
-    setCiteDocId(selectedCase.state.documents[0]?.id || "");
     setCompareVersionId("");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedCase.caseId, docKind, latestDraft?.id]);
@@ -278,10 +276,8 @@ export default function PetitionEditor({
     setSections(prev => prev.map(s => s.id === activeSec.id ? { ...s, body, overridden: s.aiGenerated ? true : s.overridden } : s));
   }
 
-  function insertCitationIntoActiveSection() {
+  function insertCitationIntoActiveSection(doc: PortalCaseItem["state"]["documents"][number], citePage: number) {
     if (!activeSec) return;
-    const doc = selectedCase.state.documents.find(d => d.id === citeDocId);
-    if (!doc) return;
     const ref: PetitionCitationRef = {
       sourceId: doc.objectId || doc.id,
       exhibit: doc.exhibit,
@@ -326,6 +322,7 @@ export default function PetitionEditor({
   }
 
   return (
+    <DraftFrame title={docKind === "petition" ? "Petition draft" : "Recommendation letter"}>
     <div style={{ display: "grid", gap: 12 }}>
       {/* Word-like Top Ribbon */}
       <div className={styles.wordRibbon}>
@@ -467,13 +464,16 @@ export default function PetitionEditor({
                 )}
               </div>
 
-              <textarea
+              <DraftTextArea
+                aria-label="Draft section text"
                 className={styles.wordTextarea}
                 value={activeSec.body}
                 onChange={e => updateSectionBody(e.target.value)}
                 placeholder="Draft legal arguments here. Use the right panel to insert deterministic exhibit citations with version and page traceability..."
               />
 
+              <WritingTools key={selectedCase.caseId + docKind + activeSec.id} text={activeSec.body} editable={!busy}
+                documents={selectedCase.state.documents} onReplace={updateSectionBody} onInsert={insertCitationIntoActiveSection} />
               {activeSec.citations.length > 0 && (
                 <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px dashed var(--border)" }}>
                   <strong style={{ fontSize: 12, display: "block", marginBottom: 6 }}>Deterministic Exhibit Traceability</strong>
@@ -484,6 +484,7 @@ export default function PetitionEditor({
                         type="button"
                         className={styles.pillCyan}
                         style={{ cursor: "pointer" }}
+                        data-open-evidence
                         onClick={() => onOpenEvidenceDoc(c.sourceId)}
                         title="Open source exhibit in Evidence Review"
                       >
@@ -503,31 +504,6 @@ export default function PetitionEditor({
         <aside className={styles.card}>
           <div className={styles.cardHead}><h2>Citations &amp; Versions</h2></div>
           <div className={styles.cardBody} style={{ display: "grid", gap: 14 }}>
-            <div className={styles.intelBlock}>
-              <div className={styles.intelHead}><Link2 size={13} /> Deterministic Exhibit Citation</div>
-              <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-                <select className={styles.select} value={citeDocId} onChange={e => setCiteDocId(e.target.value)} aria-label="Select exhibit">
-                  {selectedCase.state.documents.map(d => (
-                    <option key={d.id} value={d.id}>Exhibit {d.exhibit} · {d.name} (v{d.version})</option>
-                  ))}
-                </select>
-                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                  <label style={{ fontSize: 12, color: "var(--muted)" }}>Page:</label>
-                  <input
-                    type="number"
-                    min={1}
-                    className={styles.input}
-                    style={{ width: 80 }}
-                    value={citePage}
-                    onChange={e => setCitePage(Math.max(1, Number(e.target.value) || 1))}
-                  />
-                  <button type="button" className={styles.btnSecondary} style={{ flex: 1 }} onClick={insertCitationIntoActiveSection}>
-                    Insert Citation
-                  </button>
-                </div>
-              </div>
-            </div>
-
             <div className={styles.intelBlock}>
               <div className={styles.intelHead}><Scale size={13} /> Quick Legal Citations</div>
               <div style={{ display: "grid", gap: 5, marginTop: 6 }}>
@@ -580,5 +556,6 @@ export default function PetitionEditor({
         </aside>
       </div>
     </div>
+    </DraftFrame>
   );
 }
