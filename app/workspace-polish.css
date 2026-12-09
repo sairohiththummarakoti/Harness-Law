@@ -575,3 +575,17 @@ html:has(.app-shell) { min-width: 0; }
 .app-shell.draft-workspace .app-body { margin-left: 0; width: 100%; }
 .app-shell.draft-workspace .workspace { width: 100%; max-width: none; margin: 0; padding: 0; }
 .app-shell.draft-workspace .toast { left: 50%; }
+.app-shell {
+  --brand-forest: #164b3e; --brand-citrus: #d1ead6; --ui-section-bg: #23604c;
+  --ui-accent-soft: #e7f4ec; --ui-next-bg: #e8f5ec; --ui-next-line: #368562;
+}
+.app-shell .sidebar .nav-item.active { background: #d5ecdd; color: #143e31; box-shadow: inset 3px 0 #65b491; }
+.app-shell .button.primary { background: #17634b; border-color: #17634b; color: white; }
+.app-shell .button.primary:hover:enabled { background: #104f3c; border-color: #104f3c; color: white; }
+.app-shell .panel { box-shadow: 0 2px 9px #193b2810; }
+.app-shell .case-message { width: min(90%, 54rem); background: #f5f7f4; border: 1px solid var(--ui-line); border-radius: 12px 12px 12px 3px; padding: 12px 16px; overflow-wrap: anywhere; }
+.app-shell .case-message.outgoing { justify-self: end; background: #e8f5ed; border-color: #c1ddc9; border-radius: 12px 12px 3px 12px; }
+.app-shell .case-message p { white-space: pre-wrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell :is(.nav-item,.button,.shortcut-card,.criterion-card) { transition: background-color .15s, border-color .15s, box-shadow .15s; }
+}

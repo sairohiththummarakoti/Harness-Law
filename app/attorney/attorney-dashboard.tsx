@@ -155,6 +155,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const [mobileOpen, setMobileOpen] = useState(false);
   const [data, setData] = useState<PortalPayload | null>(null);
   const [selectedCaseId, setSelectedCaseId] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -169,7 +170,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const [taskInitialComment, setTaskInitialComment] = useState("");
   const [taskCommentDrafts, setTaskCommentDrafts] = useState<Record<string, string>>({});
   const [taskFilterStatus, setTaskFilterStatus] = useState<"all" | TaskStatus>("all");
-  const [msgText, setMsgText] = useState("");
+  const [messageDrafts, setMessageDrafts] = useState<Record<string, string>>({});
   const [claimNotes, setClaimNotes] = useState<Record<string, string>>({});
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiOutput, setAiOutput] = useState("");
@@ -177,6 +178,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   useEffect(() => {
     const applyFromUrl = () => {
       const initial = readUrlNavigationState();
+      setMobileOpen(false);
       setNav(initial.nav);
       if (initial.caseId) setSelectedCaseId(initial.caseId);
       setCaseSubView(initial.caseSubView);
@@ -203,7 +205,6 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
           day: "numeric",
           hour: "2-digit",
           minute: "2-digit",
-          second: "2-digit",
           timeZoneName: "short",
         }).format(new Date()));
       } catch {
@@ -211,7 +212,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       }
     };
     formatClock();
-    const timer = window.setInterval(formatClock, 1000);
+    const timer = window.setInterval(formatClock, 30000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -224,6 +225,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setError("");
     fetch("/api/attorney/portal", { cache: "no-store", headers: { "X-Harness-Account": userId } })
       .then(async res => {
         const json = await res.json() as PortalPayload & { error?: string };
@@ -240,7 +242,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       .catch(err => { if (active) setError(err instanceof Error ? err.message : "Could not load attorney portal."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [userId]);
+  }, [userId, loadAttempt]);
 
   async function refreshPortal() {
     const res = await fetch("/api/attorney/portal", { cache: "no-store", headers: { "X-Harness-Account": userId } });
@@ -250,7 +252,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   }
 
   async function portalAction(payload: Record<string, unknown>, successMsg: string) {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true); setError(""); setNotice("");
     try {
       const res = await fetch("/api/attorney/portal", {
@@ -262,8 +264,10 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       if (!res.ok) throw new Error(json.error || "Action failed.");
       setData(json);
       setNotice(successMsg);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed.");
+      return false;
     } finally { setBusy(false); }
   }
 
@@ -329,6 +333,11 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const finalMeritsList = data?.finalMerits ?? [];
   const petitionDrafts = data?.petitionDrafts ?? [];
   const selectedCase = cases.find(c => c.caseId === selectedCaseId) ?? cases[0] ?? null;
+  const msgText = selectedCase ? messageDrafts[selectedCase.caseId] ?? "" : "";
+  function setMsgText(text: string) {
+    if (selectedCase) setMessageDrafts(prev => ({ ...prev, [selectedCase.caseId]: text }));
+  }
+
   const selectedFinalMerits = selectedCase
     ? finalMeritsList.find(f => f.caseId === selectedCase.caseId) ?? null
     : null;
@@ -386,12 +395,12 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   function openCaseWorkspace(caseId: string, sub: CaseSubView = "overview", docObjectId?: string) {
     setSelectedCaseId(caseId);
     setCaseSubView(sub);
-    if (docObjectId) setReviewObjectId(docObjectId);
+    setReviewObjectId(docObjectId);
     setNav("cases");
     setMobileOpen(false);
     setError("");
     setNotice("");
-    syncUrlNavigationState("cases", caseId, sub, docObjectId ?? reviewObjectId);
+    syncUrlNavigationState("cases", caseId, sub, docObjectId);
   }
 
   function selectCaseSubView(sub: CaseSubView) {
@@ -401,12 +410,13 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
 
   function handleSelectCaseChange(caseId: string) {
     setSelectedCaseId(caseId);
-    syncUrlNavigationState(nav, caseId, caseSubView, reviewObjectId, false);
+    setReviewObjectId(undefined);
+    syncUrlNavigationState(nav, caseId, caseSubView, undefined, false);
   }
 
-  function addTaskSubmit(e: FormEvent) {
+  async function addTaskSubmit(e: FormEvent) {
     e.preventDefault();
-    void portalAction({
+    if (!await portalAction({
       action: "create_task",
       title: taskTitle,
       category: taskCategory,
@@ -416,25 +426,40 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       assignedTo: taskAssignedTo || attorney.name,
       relatedObjectId: taskRelatedObjectId || null,
       initialComment: taskInitialComment,
-    }, "Task added.");
+    }, "Task added.")) return;
     setTaskTitle("");
     setTaskDue("");
     setTaskRelatedObjectId("");
     setTaskInitialComment("");
   }
 
-  function sendMessageSubmit(e: FormEvent) {
+  async function sendMessageSubmit(e: FormEvent) {
     e.preventDefault();
     if (!selectedCase) return;
-    void portalAction({ action: "send_message", caseId: selectedCase.caseId, body: msgText }, "Message sent to applicant.");
-    setMsgText("");
+    const id = selectedCase.caseId;
+    if (await portalAction({ action: "send_message", caseId: id, body: msgText }, "Message sent to applicant.")) {
+      setMessageDrafts(prev => prev[id] === msgText ? { ...prev, [id]: "" } : prev);
+    }
   }
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+        document.querySelector<HTMLButtonElement>('[aria-controls="attorney-navigation"]')?.focus();
+      }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [mobileOpen]);
 
   const activeTitle = NAV_ITEMS.find(i => i.id === nav)?.label || "Dashboard";
 
   return (
     <div className={styles.shell} data-theme={theme}>
-      <aside className={`${styles.sidebar} ${mobileOpen ? styles.sidebarOpen : ""}`} aria-label="Attorney navigation">
+      {mobileOpen && <button type="button" className={styles.navBackdrop} onClick={() => setMobileOpen(false)} aria-label="Dismiss navigation" />}
+      <aside id="attorney-navigation" className={`${styles.sidebar} ${mobileOpen ? styles.sidebarOpen : ""}`} aria-label="Attorney navigation">
         <div className={styles.sidebarTop}>
           <div className={styles.brandWrap}>
             <a href="/attorney" aria-label="Harness Law Attorney Portal"><BrandLogo inverse /></a>
@@ -456,6 +481,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
               return (
                 <button
                   key={item.id}
+                  aria-current={nav === item.id ? "page" : undefined}
                   type="button"
                   className={`${styles.navItem} ${nav === item.id ? styles.navItemActive : ""}`}
                   onClick={() => selectNav(item.id)}
@@ -487,7 +513,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       <div className={styles.mainCol}>
         <header className={styles.topbar}>
           <div className={styles.topbarTitle}>
-            <button type="button" className={`${styles.btnSecondary} ${styles.mobileBtn}`} onClick={() => setMobileOpen(true)} aria-label="Open menu">
+            <button type="button" className={`${styles.btnSecondary} ${styles.mobileBtn}`} onClick={() => setMobileOpen(true)} aria-label="Open menu" aria-controls="attorney-navigation" aria-expanded={mobileOpen}>
               <Menu size={16} />
             </button>
             <h1>{activeTitle}</h1>
@@ -518,11 +544,11 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
         </header>
 
         <main className={styles.content}>
-          {error && <div className={styles.errorBox} role="alert">{error}</div>}
+          {error && <div className={styles.errorBox} role="alert">{error} {!data && !loading && <button type="button" className={styles.btnSecondary} onClick={() => setLoadAttempt(value => value + 1)}>Retry loading workspace</button>}</div>}
           {notice && <div className={styles.noticeBox} role="status">{notice}</div>}
           {loading && <div className={styles.card}><div className={styles.cardBody}><Loader2 size={18} /> Loading attorney workspace…</div></div>}
 
-          {!loading && nav === "dashboard" && (
+          {!loading && data && nav === "dashboard" && (
             <>
               <section className={styles.kpiGrid} aria-label="Case overview">
                 <div className={styles.kpiCard}><span className={styles.kpiLabel}>Active cases</span><span className={styles.kpiValue}>{activeCount}</span><span className={styles.kpiSub}>In preparation</span></div>
@@ -640,7 +666,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
           )}
 
           {/* C. MY CASES — Dedicated Case Workspace (matching Image 1) */}
-          {!loading && nav === "cases" && (
+          {!loading && data && nav === "cases" && (
             selectedCase ? (
               <>
                 <section className={styles.caseHero}>
@@ -704,7 +730,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 )}
 
                 {caseSubView === "evidence-review" && (
-                  <EvidenceReviewSystem
+                  <EvidenceReviewSystem key={selectedCase.caseId}
                     caseItem={selectedCase}
                     reviews={evidenceReviews}
                     annotations={evidenceAnnotations}
@@ -715,7 +741,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 )}
 
                 {caseSubView === "criteria" && (
-                  <LegalReviewModule
+                  <LegalReviewModule key={selectedCase.caseId}
                     mode="stage1"
                     selectedCase={selectedCase}
                     assessments={criterionAssessments}
@@ -731,7 +757,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 )}
 
                 {caseSubView === "final-merits" && (
-                  <LegalReviewModule
+                  <LegalReviewModule key={selectedCase.caseId}
                     mode="stage2"
                     selectedCase={selectedCase}
                     assessments={criterionAssessments}
@@ -747,8 +773,9 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 )}
 
                 {caseSubView === "applicant-draft" && (
-                  <GrammarlyDraftEditor
+                  <GrammarlyDraftEditor key={selectedCase.caseId}
                     role="attorney"
+                    saveFeedback={error || notice}
                     caseState={selectedCase.state}
                     comments={reviews
                       .filter(r => r.caseId === selectedCase.caseId)
@@ -771,7 +798,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                       }, "Petitioner draft updated.");
                     }}
                     onPostComment={async (claimId, note) => {
-                      if (busy || !note.trim()) return;
+                      if (busy || !note.trim()) return false;
                       setBusy(true); setError(""); setNotice("");
                       try {
                         const res = await fetch(`/api/attorney/cases/${encodeURIComponent(selectedCase.caseId)}`, {
@@ -783,8 +810,10 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                         if (!res.ok) throw new Error(json.error || "Could not post comment.");
                         await refreshPortal();
                         setNotice("Comment posted to petitioner draft.");
+                        return true;
                       } catch (err) {
                         setError(err instanceof Error ? err.message : "Could not post comment.");
+                        return false;
                       } finally { setBusy(false); }
                     }}
                     onApproveClaim={async (claimId, approve) => {
@@ -795,7 +824,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 )}
 
                 {caseSubView === "petition-draft" && (
-                  <PetitionEditor
+                  <PetitionEditor key={selectedCase.caseId + caseSubView + nav}
                     docKind="petition"
                     selectedCase={selectedCase}
                     drafts={petitionDrafts}
@@ -808,7 +837,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                 )}
 
                 {caseSubView === "recommendations" && (
-                  <PetitionEditor
+                  <PetitionEditor key={selectedCase.caseId + caseSubView + nav}
                     docKind="recommendation"
                     selectedCase={selectedCase}
                     drafts={petitionDrafts}
@@ -864,7 +893,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             )
           )}
 
-          {!loading && nav === "review-queue" && (
+          {!loading && data && nav === "review-queue" && (
             <div className={styles.card}>
               <div className={styles.cardHead}><h2>Claims Awaiting Attorney Review ({reviewQueueClaims.length})</h2></div>
               <div className={styles.cardBody}>
@@ -887,7 +916,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             </div>
           )}
 
-          {!loading && nav === "evidence" && (
+          {!loading && data && nav === "evidence" && (
             <div className={styles.card}>
               <div className={styles.cardHead}><h2>Evidence Library ({allEvidence.length} files across assigned cases)</h2></div>
               <div className={styles.tableWrap}>
@@ -920,9 +949,9 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             </div>
           )}
 
-          {!loading && nav === "drafts" && (
+          {!loading && data && nav === "drafts" && (
             selectedCase ? (
-              <PetitionEditor
+              <PetitionEditor key={selectedCase.caseId + caseSubView + nav}
                 docKind="petition"
                 selectedCase={selectedCase}
                 drafts={petitionDrafts}
@@ -937,7 +966,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             )
           )}
 
-          {!loading && nav === "research" && (
+          {!loading && data && nav === "research" && (
             <div className={styles.dashGrid}>
               <section className={`${styles.card} ${styles.span6}`}>
                 <div className={styles.cardHead}><h2>USCIS Regulatory Criteria (8 CFR § 204.5(h)(3))</h2></div>
@@ -967,7 +996,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             </div>
           )}
 
-          {!loading && nav === "messages" && (
+          {!loading && data && nav === "messages" && (
             <div className={styles.card}>
               <div className={styles.cardHead}><h2>Client Messages {selectedCase ? `· ${selectedCase.applicantName}` : ""}</h2></div>
               <div className={styles.cardBody}>
@@ -995,7 +1024,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             </div>
           )}
 
-          {!loading && nav === "assistant" && (
+          {!loading && data && nav === "assistant" && (
             <div className={styles.card}>
               <div className={styles.cardHead}><h2><Bot size={16} /> AI Legal Assistant {selectedCase ? `· ${selectedCase.applicantName}` : ""}</h2></div>
               <div className={styles.cardBody}>
@@ -1015,7 +1044,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             </div>
           )}
 
-          {!loading && nav === "tasks" && (
+          {!loading && data && nav === "tasks" && (
             <div className={styles.dashGrid}>
               <section className={`${styles.card} ${styles.span4}`}>
                 <div className={styles.cardHead}><h2>Add Attorney Workflow Task</h2></div>
@@ -1156,10 +1185,11 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                               type="button"
                               className={styles.btnSecondary}
                               disabled={busy || !(taskCommentDrafts[t.id] || "").trim()}
-                              onClick={() => {
+                              onClick={async () => {
                                 const text = (taskCommentDrafts[t.id] || "").trim();
-                                setTaskCommentDrafts(prev => ({ ...prev, [t.id]: "" }));
-                                void portalAction({ action: "add_task_comment", taskId: t.id, body: text }, "Comment added.");
+                                if (await portalAction({ action: "add_task_comment", taskId: t.id, body: text }, "Comment added.")) {
+                                  setTaskCommentDrafts(prev => prev[t.id]?.trim() === text ? { ...prev, [t.id]: "" } : prev);
+                                }
                               }}
                             >
                               Comment
@@ -1174,7 +1204,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             </div>
           )}
 
-          {!loading && nav === "reports" && (
+          {!loading && data && nav === "reports" && (
             <div className={styles.card}>
               <div className={styles.cardHead}><h2>Attorney Caseload &amp; Review Report</h2></div>
               <div className={styles.tableWrap}>
@@ -1198,7 +1228,7 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
             </div>
           )}
 
-          {!loading && nav === "profile" && (
+          {!loading && data && nav === "profile" && (
             <div className={styles.card}>
               <div className={styles.cardHead}><h2>Attorney Profile</h2></div>
               <div className={styles.cardBody}>

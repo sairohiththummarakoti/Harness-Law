@@ -141,6 +141,8 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   const [messageDraft, setMessageDraft] = useState("");
   const [sendingMessage, setSendingMessage] = useState(false);
   const [messageError, setMessageError] = useState("");
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const messageRead = useRef(0);
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiResponse, setAiResponse] = useState("");
   const [dismissedNotifs, setDismissedNotifs] = useState<string[]>([]);
@@ -548,20 +550,33 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   const pageTitle = activeCriterion ? criterionDisplayName(activeCriterion.id) : page === "composition" ? "Case draft" : NAV.find(n => n.id === page)?.label || (page === "account" ? "Account & security" : page === "settings" ? "Workspace settings" : "Help & guidance");
 
   const refreshMessages = useCallback(async () => {
-    if (!user || forceSample) return;
+    if (!user || forceSample || isSample) return;
+    const read = ++messageRead.current;
+    setLoadingMessages(true);
+    setMessageError("");
     try {
       const res = await fetch("/api/case/messages", { cache: "no-store", headers: { "X-Harness-Account": user.userId } });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("Could not load the conversation. Use Refresh to try again.");
       const payload = await res.json() as { messages?: typeof messages; assignedAttorney?: typeof assignedAttorney; draftReviews?: typeof draftReviews };
+      if (read !== messageRead.current) return;
       setMessages(payload.messages ?? []);
       setAssignedAttorney(payload.assignedAttorney ?? null);
       setDraftReviews(payload.draftReviews ?? []);
-    } catch { /* Keep workspace usable if messages fail to load. */ }
+    } catch {
+      if (read === messageRead.current) setMessageError("Could not load the conversation. Use Refresh to try again.");
+    } finally {
+      if (read === messageRead.current) setLoadingMessages(false);
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.userId, forceSample]);
+  }, [user?.userId, forceSample, isSample]);
 
   useEffect(() => {
+    setMessages([]);
+    setDraftReviews([]);
+    setAssignedAttorney(null);
+    setLoadingMessages(false);
     void refreshMessages();
+    return () => { messageRead.current++; };
   }, [refreshMessages]);
 
   async function sendApplicantMessage() {
@@ -576,9 +591,11 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
       });
       const json = await res.json() as { messages?: typeof messages; assignedAttorney?: typeof assignedAttorney; error?: string };
       if (!res.ok) throw new Error(json.error || "Could not send message.");
+      messageRead.current++;
+      setLoadingMessages(false);
       setMessages(json.messages ?? []);
       setAssignedAttorney(json.assignedAttorney ?? null);
-      setMessageDraft("");
+      setMessageDraft(current => current === messageDraft ? "" : current);
       notify("Message sent.");
     } catch (err) {
       setMessageError(err instanceof Error ? err.message : "Could not send message.");
@@ -808,9 +825,10 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
         onChooseSections={() => navigate("composition")}
         caseState={state}
         comments={claimReviews}
+        saveFeedback={isSample ? "Sample draft" : saveStatus === "saving" ? "Saving changes..." : saveStatus === "saved" ? "Saved" : saveStatus === "conflict" ? "Save conflict" : saveStatus === "error" ? "Save failed" : ""}
         onSaveClaimEdit={(target, claimId, text) => {
           dispatch({ type: "edit_claim", target, claimId, text });
-          notify("New paragraph revision saved.");
+          notify(isSample ? "Sample paragraph updated." : "Paragraph updated in your draft.");
         }}
         onChangeAccess={access => {
           dispatch({ type: "attorney_draft_access", access });
@@ -856,7 +874,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   }
 
   function messagesScreen() {
-    return <><div className="page-heading"><div><span className="eyebrow">ATTORNEY &amp; CASE COMMUNICATION</span><h1>Messages</h1><p className="title-subtitle">{assignedAttorney ? `Direct thread with your assigned attorney: ${assignedAttorney.name} (${assignedAttorney.email})` : "Secure case messages and document requests from your legal team."}</p></div>{!isSample && user && <button type="button" className="button secondary small" onClick={() => void refreshMessages()}><RefreshCw size={14} />Refresh</button>}</div><section className="panel"><div className="panel-header"><h2>Case Conversation</h2><Pill tone={assignedAttorney ? "green" : "gray"}>{assignedAttorney ? `Assigned: ${assignedAttorney.name}` : "No attorney assigned yet"}</Pill></div><div className="panel-body">{isSample || !user ? <p className="field-help">Sign in to your personal workspace to exchange messages with an assigned attorney.</p> : <>{messages.length === 0 ? <EmptyState icon={<MessageSquare size={26} />} title="No messages yet">Messages and document requests from your attorney will appear here.</EmptyState> : <div style={{ display: "grid", gap: 10 }}>{messages.map(m => <div key={m.id} className="notice info" style={{ justifyContent: "space-between", alignItems: "flex-start" }}><div style={{ width: "100%" }}><div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}><strong>{m.senderName} ({m.senderRole === "attorney" ? "Attorney" : "You"})</strong><small>{new Date(m.createdAt * 1000).toLocaleString()}</small></div><p style={{ margin: 0 }}>{m.body}</p></div></div>)}</div>}{messageError && <div className="notice warning" role="alert"><AlertCircle size={18} /><div>{messageError}</div></div>}<div style={{ display: "grid", gap: 8, marginTop: 12 }}><label className="field"><span className="field-label">Reply or ask a question</span><textarea className="textarea" rows={3} value={messageDraft} onChange={e => setMessageDraft(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); void sendApplicantMessage(); } }} placeholder="Write a message to your attorney… (Ctrl+Enter to send)" /></label><div><button type="button" className="button primary small" disabled={sendingMessage || !messageDraft.trim()} onClick={() => void sendApplicantMessage()}><Send size={14} />{sendingMessage ? "Sending…" : "Send message"}</button></div></div></> }</div></section></>;
+    return <><div className="page-heading"><div><span className="eyebrow">ATTORNEY &amp; CASE COMMUNICATION</span><h1>Messages</h1><p className="title-subtitle">{assignedAttorney ? `Direct thread with your assigned attorney: ${assignedAttorney.name} (${assignedAttorney.email})` : "Secure case messages and document requests from your legal team."}</p></div>{!isSample && user && <button type="button" className="button secondary small" disabled={loadingMessages || sendingMessage} onClick={() => void refreshMessages()}><RefreshCw size={14} className={loadingMessages ? "spin" : undefined} />{loadingMessages ? "Refreshing" : "Refresh"}</button>}</div><section className="panel"><div className="panel-header"><h2>Case Conversation</h2><Pill tone={assignedAttorney ? "green" : "gray"}>{assignedAttorney ? `Assigned: ${assignedAttorney.name}` : "No attorney assigned yet"}</Pill></div><div className="panel-body">{isSample || !user ? <p className="field-help">Sign in to your personal workspace to exchange messages with an assigned attorney.</p> : <>{messages.length === 0 && loadingMessages ? <p role="status">Loading conversation...</p> : messages.length === 0 && messageError ? null : messages.length === 0 ? <EmptyState icon={<MessageSquare size={26} />} title="No messages yet">Messages and document requests from your attorney will appear here.</EmptyState> : <div style={{ display: "grid", gap: 10 }}>{messages.map(m => <div key={m.id} className={`case-message ${m.senderRole === "applicant" ? "outgoing" : ""}`}><div style={{ width: "100%" }}><div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}><strong>{m.senderName} ({m.senderRole === "attorney" ? "Attorney" : "You"})</strong><small>{new Date(m.createdAt * 1000).toLocaleString()}</small></div><p style={{ margin: 0 }}>{m.body}</p></div></div>)}</div>}{messageError && <div className="notice warning" role="alert"><AlertCircle size={18} /><div>{messageError}</div></div>}<div style={{ display: "grid", gap: 8, marginTop: 12 }}><label className="field"><span className="field-label">Reply or ask a question</span><textarea className="textarea" rows={3} value={messageDraft} onChange={e => setMessageDraft(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); void sendApplicantMessage(); } }} placeholder="Write a message to your attorney… (Ctrl+Enter to send)" /></label><div><button type="button" className="button primary small" disabled={sendingMessage || !messageDraft.trim()} onClick={() => void sendApplicantMessage()}><Send size={14} />{sendingMessage ? "Sending…" : "Send message"}</button></div></div></> }</div></section></>;
   }
 
   function assistantScreen() {

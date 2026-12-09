@@ -642,3 +642,23 @@
 .wordPage { display: flex; flex-direction: column; }
 .wordTextarea { font-size: 1.1rem; line-height: 1.8; }
 @container (max-width: 880px) { .wordGrid { grid-template-columns: minmax(0,1fr); } .wordPageWrap { padding: 10px; } .wordPage { padding: 18px; } }
+.shell { --at-radius: 7px; --at-radius-panel: 12px; --at-accent: #237754; --at-accent-soft: #e2f2e8; --at-accent-text: #18583e; --accent-primary: #19654b; --at-sidebar: #173e33; font-size: 14px; }
+.shell[data-theme="dark"] { --at-bg: #14201d; --at-surface: #1c2d27; --at-surface-alt: #263a32; --at-border: #40554a; --at-border-strong: #6f8978; --at-muted: #bdcfc2; --at-accent: #8acba3; --at-accent-text: #b4e6c7; --at-accent-soft: #294537; }
+.shell[data-theme="dark"] :focus-visible { outline-color: #9cd9b4; }
+.shell .card, .shell .kpiCard, .shell .content, .shell .tableWrap { min-width: 0; }
+.shell .card { box-shadow: 0 3px 12px #153c2610; }
+.shell .navItemActive { border-left-color: #85c5a1; background: #ffffff18; }
+.shell .kpiCard { border-top: 3px solid var(--at-accent); }
+.shell .cardHead h2 { font-size: 1rem; }
+.shell .kpiValue { color: var(--at-accent-text); }
+.navBackdrop { display: none; }
+@media (max-width:820px) {
+  .navBackdrop { display: block; position: fixed; inset: 0; z-index: 39; background: #14291d73; border: none; }
+  .sidebar:not(.sidebarOpen) { visibility: hidden; }
+  .content { padding: 16px 12px 24px; }
+  .kpiGrid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .topbar { flex-wrap: wrap; height: auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell :is(.btnPrimary,.btnSecondary,.navItem,.caseNavBtn) { transition: background-color .15s ease,border-color .15s ease; }
+}

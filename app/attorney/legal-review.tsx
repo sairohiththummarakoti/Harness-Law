@@ -151,9 +151,9 @@ interface LegalReviewProps {
   finalMerits: FinalMeritsRecord | null;
   evidenceReviews: EvidenceReviewRecord[];
   busy: boolean;
-  onSaveCriterion: (payload: Record<string, unknown>) => Promise<void>;
-  onSaveFinalMerits: (payload: Record<string, unknown>) => Promise<void>;
-  onRequestDocs: (message: string) => Promise<void>;
+  onSaveCriterion: (payload: Record<string, unknown>) => Promise<boolean>;
+  onSaveFinalMerits: (payload: Record<string, unknown>) => Promise<boolean>;
+  onRequestDocs: (message: string) => Promise<boolean>;
   onOpenEvidenceDoc: (objectId: string) => void;
   onSwitchStage: (stage: "stage1" | "stage2") => void;
 }
@@ -516,10 +516,9 @@ export default function LegalReviewModule({
                     type="button"
                     className={styles.btnSecondary}
                     disabled={busy || !docRequestText.trim()}
-                    onClick={() => {
+                    onClick={async () => {
                       const msg = `[${activeCriterion.id} · ${activeCriterion.shortTitle} Document Request] ${docRequestText.trim()}`;
-                      setDocRequestText("");
-                      void onRequestDocs(msg);
+                      if (await onRequestDocs(msg)) setDocRequestText(current => current === docRequestText ? "" : current);
                     }}
                   >
                     <Send size={13} /> Send Request

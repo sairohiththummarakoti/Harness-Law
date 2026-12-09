@@ -33,9 +33,10 @@ interface GrammarlyDraftEditorProps {
   caseState: CaseState;
   comments: DraftCommentItem[];
   busy?: boolean;
+  saveFeedback?: string;
   onSaveClaimEdit: (target: string, claimId: string, text: string) => void | Promise<void>;
   onChangeAccess?: (access: "read_comment" | "edit") => void;
-  onPostComment?: (claimId: string, note: string) => void | Promise<void>;
+  onPostComment?: (claimId: string, note: string) => Promise<boolean>;
   onApproveClaim?: (claimId: string, approve: boolean) => void | Promise<void>;
   onToggleLock?: (target: string, claimId: string, locked: boolean) => void;
   onMarkApplicantReviewed?: (target: string, claimId: string) => void;
@@ -52,6 +53,7 @@ export function GrammarlyDraftEditor({
   caseState,
   comments,
   busy = false,
+  saveFeedback = "",
   onSaveClaimEdit,
   onChangeAccess,
   onPostComment,
@@ -98,7 +100,7 @@ export function GrammarlyDraftEditor({
   const [selectedKey, setSelectedKey] = useState<string>(entries[0]?.key || "");
   const [draftText, setDraftText] = useState("");
   const [dirty, setDirty] = useState(false);
-  const [commentText, setCommentText] = useState("");
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [newCrit, setNewCrit] = useState(caseState.criteria[0] || "C05");
   const [showNewPage, setShowNewPage] = useState(false);
   const [showSlashMenu, setShowSlashMenu] = useState(false);
@@ -119,6 +121,13 @@ export function GrammarlyDraftEditor({
   }, [entries]);
 
   const active = entries.find(e => e.key === selectedKey) ?? entries[0] ?? null;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const preventLoss = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", preventLoss);
+    return () => window.removeEventListener("beforeunload", preventLoss);
+  }, [dirty]);
 
   useEffect(() => {
     if (active) {
@@ -146,6 +155,8 @@ export function GrammarlyDraftEditor({
   const characters = Array.from(draftText).length;
   const pageNumber = active ? entries.indexOf(active) + 1 : 1;
 
+  const commentKey = active?.key ?? "";
+  const commentText = commentDrafts[commentKey] ?? "";
   const activeComments = useMemo(() => {
     if (!active) return comments;
     const matching = comments.filter(c => c.targetId === active.claim.id);
@@ -161,6 +172,7 @@ export function GrammarlyDraftEditor({
     const selected = draftText.slice(start, end) || "text";
     const next = draftText.slice(0, start) + prefix + selected + suffix + draftText.slice(end);
     setDraftText(next);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(start + prefix.length, start + prefix.length + selected.length); });
     setDirty(true);
     setShowSlashMenu(false);
   }
@@ -170,9 +182,11 @@ export function GrammarlyDraftEditor({
     const el = textareaRef.current;
     const start = el?.selectionStart ?? draftText.length;
     const cleaned = draftText.slice(0, start).endsWith("/") ? draftText.slice(0, start - 1) : draftText.slice(0, start);
-    const tail = draftText.slice(start);
+    const tail = draftText.slice(el?.selectionEnd ?? start);
     const sep = cleaned && !cleaned.endsWith("\n") && !cleaned.endsWith(" ") ? " " : "";
     setDraftText(`${cleaned}${sep}${snippet}${tail}`);
+    const caret = cleaned.length + sep.length + snippet.length;
+    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(caret, caret); });
     setDirty(true);
     setShowSlashMenu(false);
   }
@@ -184,11 +198,10 @@ export function GrammarlyDraftEditor({
     else if (showSlashMenu) setShowSlashMenu(false);
   }
 
-  function handleCommentSubmit(e: FormEvent) {
+  async function handleCommentSubmit(e: FormEvent) {
     e.preventDefault();
     if (!active || !commentText.trim() || !onPostComment) return;
-    void onPostComment(active.claim.id, commentText.trim());
-    setCommentText("");
+    if (await onPostComment(active.claim.id, commentText.trim())) setCommentDrafts(prev => prev[commentKey] === commentText ? { ...prev, [commentKey]: "" } : prev);
   }
 
   return (
@@ -197,7 +210,7 @@ export function GrammarlyDraftEditor({
       {/* LEFT SIDEBAR: Pages / Draft Sections */}
       {sidebarOpen && (
         <aside className={styles.pagesRail} aria-label="Draft pages">
-          {onBack && <button type="button" className={styles.backBtn} title="Back to workspace" aria-label="Back to workspace" onClick={onBack}><ArrowLeft size={17}/> Back</button>}
+          {onBack && <button type="button" className={styles.backBtn} title="Back to workspace" aria-label="Back to workspace" onClick={() => { if (!dirty || window.confirm("Leave this page and discard unsaved edits?")) onBack(); }}><ArrowLeft size={17}/> Back</button>}
           <div className={styles.docHeaderRow}>
             <FileText size={15} />
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -268,7 +281,7 @@ export function GrammarlyDraftEditor({
               )}
             </>
           )}
-          {onChooseSections && <button type="button" className={styles.chooseBtn} onClick={onChooseSections}><FolderOpen size={16}/>Choose sections</button>}
+          {onChooseSections && <button type="button" className={styles.chooseBtn} onClick={() => { if (!dirty || window.confirm("Leave this page and discard unsaved edits?")) onChooseSections(); }}><FolderOpen size={16}/>Choose sections</button>}
         </aside>
       )}
 
@@ -301,15 +314,13 @@ export function GrammarlyDraftEditor({
             </button>
 
             {role === "petitioner" && onChangeAccess ? (
-              <button
-                type="button"
-                className={`${styles.sharePill} ${attorneyCanEdit ? styles.sharePillEdit : styles.sharePillRead}`}
-                onClick={() => onChangeAccess(attorneyCanEdit ? "read_comment" : "edit")}
-                title="Click to switch attorney permission between Read & comment only and Read, comment & edit"
-              >
-                <Share2 size={13} />
-                {attorneyCanEdit ? "Attorney: Can edit & comment" : "Attorney: Read & comment only"}
-              </button>
+              <label className={styles.accessControl}>
+                <Share2 size={14} /> Attorney access
+                <select value={draftAccess} aria-label="Attorney draft access" onChange={e => onChangeAccess(e.target.value === "edit" ? "edit" : "read_comment")}>
+                  <option value="read_comment">Read and comment</option>
+                  <option value="edit">Edit and comment</option>
+                </select>
+              </label>
             ) : (
               <span className={`${styles.sharePill} ${attorneyCanEdit ? styles.sharePillEdit : styles.sharePillRead}`}>
                 <Share2 size={13} />
@@ -392,7 +403,7 @@ export function GrammarlyDraftEditor({
               <h1 className={styles.sectionHeadingInput}>Untitled page</h1>
               {!caseState.criteria.length && onChooseCriteria && <button type="button" className={styles.actionChip} onClick={onChooseCriteria}>Choose a criterion to start writing</button>}
               {onAddManualSection && caseState.criteria.length > 0 ? <DraftTextArea ref={textareaRef} aria-label="New draft text" className={styles.editorTextarea}
-                placeholder="Start typing your first page..." value={draftText} onChange={e => setDraftText(e.target.value)} /> : <p>No draft sections yet.</p>}
+                placeholder="Start typing your first page..." value={draftText} onChange={e => handleTextareaChange(e.target.value)} /> : <p>No draft sections yet.</p>}
               {onAddManualSection && caseState.criteria.length > 0 && <label>Criterion <select value={newCrit} onChange={e => setNewCrit(e.target.value)}>{CRITERIA.filter(c => caseState.criteria.includes(c.id)).map(c => <option key={c.id} value={c.id}>{c.shortTitle}</option>)}</select>
               <button type="button" className={styles.savePrimaryBtn} disabled={!draftText.trim()} onClick={() => addPage(draftText.trim())}>Save first page</button></label>}
             </div>
@@ -424,7 +435,7 @@ export function GrammarlyDraftEditor({
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span aria-live="polite">{dirty ? "Unsaved edits" : ""}</span>
+            <span aria-live="polite">{busy ? "Saving..." : dirty ? "Unsaved edits" : saveFeedback}</span>
             {canEdit && active && dirty && (
               <button
                 type="button"
@@ -483,7 +494,7 @@ export function GrammarlyDraftEditor({
                       className={styles.commentInput}
                       rows={3}
                       value={commentText}
-                      onChange={e => setCommentText(e.target.value)}
+                      onChange={e => { const value = e.target.value; setCommentDrafts(prev => ({ ...prev, [commentKey]: value })); }}
                       placeholder="Leave feedback or revision comment on this section…"
                     />
                     <button type="submit" className={styles.savePrimaryBtn} disabled={busy || !commentText.trim()}>

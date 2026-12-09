@@ -543,3 +543,5 @@
   .sideDrawer { right: 100%; top: 58px; bottom: auto; }
   .fmtBtn { width: 26px; }
 }
+.accessControl { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: .82rem; color: #365646; }
+.accessControl select { min-height: 34px; border-radius: 7px; padding: 3px 7px; border: 1px solid #bfd2c4; background: #f1f7f2; color: #214e38; font: inherit; }

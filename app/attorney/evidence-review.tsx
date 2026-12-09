@@ -35,7 +35,7 @@ export default function EvidenceReviewSystem({
   reviews: EvidenceReviewRecord[];
   annotations: EvidenceAnnotationRecord[];
   busy: boolean;
-  onPortalAction: (payload: Record<string, unknown>, successMsg: string) => Promise<void>;
+  onPortalAction: (payload: Record<string, unknown>, successMsg: string) => Promise<boolean>;
   initialObjectId?: string;
 }) {
   const docs = caseItem.state.documents.filter(d => !d.sample);
@@ -88,6 +88,9 @@ export default function EvidenceReviewSystem({
     setExtractedVerified(rev?.extractedVerified ?? false);
     setWeaknesses(rev?.weaknesses ?? "");
     setMissingProof(rev?.missingProof ?? "");
+    setAnnQuote("");
+    setAnnComment("");
+    setRequestDocMsg("");
     setPageNum(1);
     setNumPages(1);
     setPageText("");
@@ -244,9 +247,9 @@ export default function EvidenceReviewSystem({
     }, "Evidence assessment saved.");
   }
 
-  function submitAnnotation(e: FormEvent) {
+  async function submitAnnotation(e: FormEvent) {
     e.preventDefault();
-    void onPortalAction({
+    if (!await onPortalAction({
       action: "add_annotation",
       caseId: caseItem.caseId,
       objectId,
@@ -255,19 +258,19 @@ export default function EvidenceReviewSystem({
       kind: annKind,
       quote: annQuote,
       comment: annComment,
-    }, "Annotation saved.");
+    }, "Annotation saved.")) return;
     setAnnQuote("");
     setAnnComment("");
   }
 
-  function sendAdditionalDocRequest(e: FormEvent) {
+  async function sendAdditionalDocRequest(e: FormEvent) {
     e.preventDefault();
     if (!requestDocMsg.trim()) return;
-    void onPortalAction({
+    if (!await onPortalAction({
       action: "send_message",
       caseId: caseItem.caseId,
       body: `[Document Request · ${doc?.name}] ${requestDocMsg.trim()}`,
-    }, "Additional document request sent to applicant.");
+    }, "Additional document request sent to applicant.")) return;
     setRequestDocMsg("");
   }
 

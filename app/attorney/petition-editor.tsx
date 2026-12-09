@@ -133,7 +133,7 @@ interface PetitionEditorProps {
   assessments: CriterionAssessmentRecord[];
   finalMerits: FinalMeritsRecord | null;
   busy: boolean;
-  onSaveDraft: (payload: Record<string, unknown>) => Promise<void>;
+  onSaveDraft: (payload: Record<string, unknown>) => Promise<boolean>;
   onOpenEvidenceDoc: (objectId: string) => void;
 }
 
@@ -249,11 +249,14 @@ export default function PetitionEditor({
       setTitle(latestDraft.title);
       setApprovalStatus(latestDraft.approvalStatus);
       setSections(latestDraft.sections);
-      setActiveSecId(latestDraft.sections[0]?.id || "");
+      setActiveSecId(id => latestDraft.sections.some(section => section.id === id) ? id : latestDraft.sections[0]?.id || "");
       setRecommenderName(latestDraft.metadata?.recommenderName || "");
       setRecommenderTitle(latestDraft.metadata?.recommenderTitle || "");
       setTargetCriterion(latestDraft.metadata?.targetCriterion || selectedCase.state.criteria[0] || "C05");
     } else {
+      setRecommenderName("");
+      setRecommenderTitle("");
+      setTargetCriterion(selectedCase.state.criteria[0] || "C05");
       const outline = buildAiOutline();
       setTitle(
         docKind === "recommendation"
@@ -356,12 +359,13 @@ export default function PetitionEditor({
             type="button"
             className={styles.btnSecondary}
             onClick={() => {
+              if (sections.some(section => section.body.trim()) && !window.confirm("Replace the current sections with the standard outline?")) return;
               const outline = buildAiOutline();
               setSections(outline);
               setActiveSecId(outline[0]?.id || "");
             }}
           >
-            <Sparkles size={13} /> Generate AI Outline
+            <Sparkles size={13} /> Use standard outline
           </button>
           <button type="button" className={styles.btnSecondary} onClick={() => downloadDocx(title, sections, { recommenderName, recommenderTitle })}>
             <Download size={13} /> Export DOCX
