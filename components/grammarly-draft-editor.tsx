@@ -107,7 +107,7 @@ export function GrammarlyDraftEditor({
   const pendingPage = useRef<{criterion: string; known: Set<string>} | null>(null);
   function addPage(text: string) {
     if (!onAddManualSection || !caseState.criteria.includes(newCrit)) return;
-    if (dirty && !window.confirm("Discard unsaved edits and open a new page?")) return;
+    if (active && dirty && !window.confirm("Discard unsaved edits and open a new page?")) return;
     pendingPage.current = { criterion: newCrit, known: new Set(entries.map(entry => entry.key)) };
     onAddManualSection(newCrit, text);
   }
@@ -135,7 +135,7 @@ export function GrammarlyDraftEditor({
   const attorneyCanEdit = draftAccess === "edit";
   const canEdit = active
     ? !active.claim.locked && (role === "petitioner" || attorneyCanEdit)
-    : false;
+    : !!onAddManualSection && caseState.criteria.length > 0;
 
   const overallScore = useMemo(() => {
     if (!entries.length) return 0;
@@ -391,7 +391,7 @@ export function GrammarlyDraftEditor({
             <div className={styles.canvasInner}>
               <h1 className={styles.sectionHeadingInput}>Untitled page</h1>
               {!caseState.criteria.length && onChooseCriteria && <button type="button" className={styles.actionChip} onClick={onChooseCriteria}>Choose a criterion to start writing</button>}
-              {onAddManualSection && caseState.criteria.length > 0 ? <DraftTextArea aria-label="New draft text" className={styles.editorTextarea}
+              {onAddManualSection && caseState.criteria.length > 0 ? <DraftTextArea ref={textareaRef} aria-label="New draft text" className={styles.editorTextarea}
                 placeholder="Start typing your first page..." value={draftText} onChange={e => setDraftText(e.target.value)} /> : <p>No draft sections yet.</p>}
               {onAddManualSection && caseState.criteria.length > 0 && <label>Criterion <select value={newCrit} onChange={e => setNewCrit(e.target.value)}>{CRITERIA.filter(c => caseState.criteria.includes(c.id)).map(c => <option key={c.id} value={c.id}>{c.shortTitle}</option>)}</select>
               <button type="button" className={styles.savePrimaryBtn} disabled={!draftText.trim()} onClick={() => addPage(draftText.trim())}>Save first page</button></label>}
@@ -555,9 +555,9 @@ export function GrammarlyDraftEditor({
           </aside>
         )}
 
-        {active && <WritingTools key={caseState.id + active.key} text={draftText} editable={canEdit && !busy}
+        <WritingTools key={caseState.id + (active?.key ?? "new")} text={draftText} editable={canEdit && !busy}
           documents={caseState.documents} onReplace={handleTextareaChange} covered={!!drawer} onToolOpen={() => setDrawer(null)}
-          onInsert={(doc, page) => insertTextAtCursor(`[Exhibit ${doc.exhibit} · ${doc.name} · v${doc.version} · p.${page}]`)} />}
+          onInsert={(doc, page) => insertTextAtCursor(`[Exhibit ${doc.exhibit} · ${doc.name} · v${doc.version} · p.${page}]`)} />
         <nav className={styles.rightRail} aria-label="Editor tools">
           <button
             type="button"

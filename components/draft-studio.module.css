@@ -70,7 +70,7 @@
 .compact .toolRow button[aria-pressed=true] { background: #146a4d; color: white; }
 .compact .panel { left: auto; right: 100%; bottom: auto; top: 58px; width: min(330px,75cqw); transform: none; max-height: calc(100% - 74px); z-index: 5; }
 @container (max-width: 760px) {
-  .compact .frameHead { right: 48px; }
-  .compact .toolRow button span { display: none; }
+  .compact .frameHead { right: 80px; }
+  .compact .toolRow button span { display: block; font-size: .75rem; line-height: 1.15; }
   .compact .toolRow button { padding: 5px; }
 }

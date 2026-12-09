@@ -472,8 +472,7 @@ export default function PetitionEditor({
                 placeholder="Draft legal arguments here. Use the right panel to insert deterministic exhibit citations with version and page traceability..."
               />
 
-              <WritingTools key={selectedCase.caseId + docKind + activeSec.id} text={activeSec.body} editable={!busy}
-                documents={selectedCase.state.documents} onReplace={updateSectionBody} onInsert={insertCitationIntoActiveSection} />
+
               {activeSec.citations.length > 0 && (
                 <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px dashed var(--border)" }}>
                   <strong style={{ fontSize: 12, display: "block", marginBottom: 6 }}>Deterministic Exhibit Traceability</strong>
@@ -502,6 +501,8 @@ export default function PetitionEditor({
 
         {/* Right: Deterministic Citations, Legal Authorities & Version Compare */}
         <aside className={styles.card}>
+          <WritingTools key={selectedCase.caseId + docKind + (activeSec?.id ?? "new")} text={activeSec?.body ?? ""} editable={!!activeSec && !busy}
+                documents={selectedCase.state.documents} onReplace={updateSectionBody} onInsert={insertCitationIntoActiveSection} />
           <div className={styles.cardHead}><h2>Citations &amp; Versions</h2></div>
           <div className={styles.cardBody} style={{ display: "grid", gap: 14 }}>
             <div className={styles.intelBlock}>

@@ -535,7 +535,7 @@
 .documentStatus { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .8rem; color: #456653; }
 .documentStatus span { white-space: nowrap; }
 @container (max-width: 760px) {
-  .shell, .shellCollapsed { grid-template-columns: minmax(0,1fr) 44px; grid-template-rows: minmax(0,1fr); }
+  .shell, .shellCollapsed { grid-template-columns: minmax(0,1fr) 76px; grid-template-rows: minmax(0,1fr); }
   .rightContainer { min-height: 0; gap: 6px; }
   .rightRail { flex-direction: column; }
   .bottomBar { flex-wrap: wrap; }
