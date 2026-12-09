@@ -8,6 +8,7 @@ same document that are no longer present (e.g. after re-processing) are deleted.
 import json
 import logging
 import urllib.parse
+from contextlib import nullcontext
 
 import boto3
 from opensearchpy import helpers
@@ -39,8 +40,14 @@ def build_actions(chunks, vectors, stale_ids, index):
     return actions
 
 
-def index_chunks(chunks, os_client=None, index=None):
-    """Embeds and indexes one document's chunks. Returns (indexed, deleted)."""
+def index_chunks(chunks, os_client=None, index=None, timer=None):
+    """Embeds and indexes one document's chunks. Returns (indexed, deleted).
+
+    timer: optional worker.StepTimer; records the "embed" and "index" steps.
+    """
+    def step(name, **facts):
+        return timer.step(name, **facts) if timer else nullcontext({})
+
     index = index or settings.OPENSEARCH_INDEX
     os_client = os_client or rag_store.client()
     chunks = [c for c in chunks if (c.get("text") or "").strip()]
@@ -52,9 +59,11 @@ def index_chunks(chunks, os_client=None, index=None):
     new_ids = {c["chunk_id"] for c in chunks}
     stale = rag_store.existing_chunk_ids(doc_id, os_client, index) - new_ids
 
-    vectors = rag_store.embed_many([c["text"] for c in chunks])
-    actions = build_actions(chunks, vectors, stale, index)
-    ok, errors = helpers.bulk(os_client, actions, raise_on_error=False)
+    with step("embed", chunks=len(chunks), model=settings.EMBED_MODEL_ID):
+        vectors = rag_store.embed_many([c["text"] for c in chunks])
+    with step("index", chunks=len(chunks), stale=len(stale), index=index):
+        actions = build_actions(chunks, vectors, stale, index)
+        ok, errors = helpers.bulk(os_client, actions, raise_on_error=False)
     if errors:
         raise RuntimeError(f"{len(errors)} bulk errors for {doc_id}: {errors[:3]}")
     return len(chunks), len(stale)

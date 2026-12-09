@@ -40,6 +40,7 @@ class FakeS3:
 def env(monkeypatch):
     fake = FakeS3()
     monkeypatch.setattr(worker, "s3", fake)
+    monkeypatch.setattr(worker, "_converter", object())   # Docling models count as loaded
 
     def fake_convert(local, ext):
         d = DoclingDocument(name="x")
@@ -52,7 +53,7 @@ def env(monkeypatch):
                                       "pages": [1], "labels": ["text"], "has_table": False, "overlap_tokens": 0, "token_count": 12}])
     indexed = {}
 
-    def fake_index(chunks, os_client=None, index=None):
+    def fake_index(chunks, os_client=None, index=None, timer=None):
         indexed["chunks"], indexed["index"] = chunks, index
         return len(chunks), 0
     monkeypatch.setattr(worker.indexer, "index_chunks", fake_index)
@@ -86,7 +87,8 @@ def test_pdf_upload_writes_derived_files_indexes_and_tags(env):
     out = worker.handler(sqs_event(PDF_KEY), None)
     assert out == {"batchItemFailures": []}
     folder = f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/"
-    assert set(fake.puts) == {folder + "document.txt", folder + "docling.json", folder + "chunks.jsonl"}
+    assert set(fake.puts) == {folder + "document.txt", folder + "docling.json", folder + "chunks.jsonl",
+                              folder + "timings.json"}
     assert b"Medical AI Challenge" in fake.puts[folder + "document.txt"]
     chunk = json.loads(fake.puts[folder + "chunks.jsonl"].splitlines()[0])
     assert chunk["user_id"] == USER and chunk["case"] == "test_eb1" and chunk["file_name"] == "Unit1-Pem.pdf"
@@ -94,6 +96,10 @@ def test_pdf_upload_writes_derived_files_indexes_and_tags(env):
     assert indexed["index"] == "evidence-chunks" and indexed["chunks"][0]["user_id"] == USER
     assert fake.tags[0] == (PDF_KEY, {"pipeline-status": "processing"})
     assert fake.tags[-1] == (PDF_KEY, {"pipeline-status": "indexed", "chunks": "1"})
+    timings = json.loads(fake.puts[folder + "timings.json"])
+    assert [s["step"] for s in timings["steps"]] == ["download", "docling_convert", "write_txt", "write_json",
+                                                     "chunk", "write_jsonl"]
+    assert all(s["end"] >= s["start"] for s in timings["steps"]) and timings["chunks"] == 1
 
 
 def test_docx_is_supported(env):

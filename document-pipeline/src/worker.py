@@ -8,15 +8,19 @@ For each portal upload (users/<user>/<case>/files/<folder>/upload-<hash>-<name>)
   4. HybridChunker + overlap -> derived/upload-<hash>/chunks.jsonl
   5. Titan embeddings -> OpenSearch index EVIDENCE_INDEX, every chunk tagged with
      user_id, case, file_id, file_name (searches are always filtered by user)
-  6. tag the upload: pipeline-status = indexed | unsupported | failed, chunks = N
+  6. write derived/upload-<hash>/timings.json: start and end of every step above
+     (read by eval/trace_pipeline.py to draw the whole run in Phoenix)
+  7. tag the upload: pipeline-status = indexed | unsupported | failed, chunks = N
 Failed messages are reported back to SQS (partial batch response); after 5 tries the
 queue moves them to its dead-letter queue.
 """
 import json
 import logging
 import os
+import time
 import traceback
 import urllib.parse
+from contextlib import contextmanager
 
 import boto3
 
@@ -30,6 +34,26 @@ log.setLevel(logging.INFO)
 s3 = boto3.client("s3")
 
 _converter = None
+_cold = True  # first invocation of this Lambda container
+
+
+class StepTimer:
+    """Start and end (epoch seconds) of each processing step, plus a few facts about it."""
+
+    def __init__(self):
+        self.steps = []
+
+    @contextmanager
+    def step(self, name, **facts):
+        rec = {"step": name, "start": time.time(), **facts}
+        self.steps.append(rec)
+        try:
+            yield rec
+        finally:
+            rec["end"] = time.time()
+
+    def summary(self):
+        return ", ".join(f"{s['step']} {s['end'] - s['start']:.2f}s" for s in self.steps if "end" in s)
 
 
 def converter():
@@ -108,8 +132,11 @@ def chunk_records(chunks, info, bucket, key):
     return out
 
 
-def process(bucket, key, size=None):
+def process(bucket, key, size=None, event_time=None):
     """Returns a short status string. Raises on errors that are worth retrying."""
+    global _cold
+    started, cold = time.time(), _cold
+    _cold = False
     info = paths.parse_upload_key(key)
     if info is None:
         return "skipped"                      # derived files, healthchecks, other prefixes
@@ -121,25 +148,49 @@ def process(bucket, key, size=None):
         return "too-large"
 
     local = os.path.join("/tmp", f"{info['file_id']}.{info['extension']}")
+    timer = StepTimer()
     try:
         tag_upload(bucket, key, "processing")
-        s3.download_file(bucket, key, local)
-        doc = convert(local, info["extension"])
+        with timer.step("download", bytes=size):
+            s3.download_file(bucket, key, local)
+        if _converter is None:
+            with timer.step("docling_load"):
+                converter()
+        with timer.step("docling_convert") as rec:
+            doc = convert(local, info["extension"])
+            rec["pages"] = len(getattr(doc, "pages", None) or {})
 
-        put(bucket, paths.derived_key(info, "document.txt"),
-            doc.export_to_markdown().encode("utf-8"), "text/plain; charset=utf-8")
-        put(bucket, paths.derived_key(info, "docling.json"),
-            json.dumps(doc.export_to_dict(), ensure_ascii=False).encode("utf-8"), "application/json")
+        with timer.step("write_txt") as rec:
+            text = doc.export_to_markdown().encode("utf-8")
+            put(bucket, paths.derived_key(info, "document.txt"), text, "text/plain; charset=utf-8")
+            rec["bytes"] = len(text)
+        with timer.step("write_json") as rec:
+            body = json.dumps(doc.export_to_dict(), ensure_ascii=False).encode("utf-8")
+            put(bucket, paths.derived_key(info, "docling.json"), body, "application/json")
+            rec["bytes"] = len(body)
 
-        chunks = chunk_records(chunker.chunk_document(doc), info, bucket, key)
-        put(bucket, paths.derived_key(info, "chunks.jsonl"),
-            ("\n".join(json.dumps(c, ensure_ascii=False) for c in chunks) + "\n").encode("utf-8"),
-            "application/x-ndjson")
+        with timer.step("chunk") as rec:
+            chunks = chunk_records(chunker.chunk_document(doc), info, bucket, key)
+            rec["chunks"] = len(chunks)
+            rec["max_tokens"] = max((c.get("token_count") or 0 for c in chunks), default=0)
+        with timer.step("write_jsonl") as rec:
+            body = ("\n".join(json.dumps(c, ensure_ascii=False) for c in chunks) + "\n").encode("utf-8")
+            put(bucket, paths.derived_key(info, "chunks.jsonl"), body, "application/x-ndjson")
+            rec["bytes"] = len(body)
 
-        indexed, removed = indexer.index_chunks(chunks, index=settings.EVIDENCE_INDEX)
+        # index_chunks adds its own "embed" (Titan) and "index" (OpenSearch bulk) steps
+        indexed, removed = indexer.index_chunks(chunks, index=settings.EVIDENCE_INDEX, timer=timer)
+
+        put(bucket, paths.derived_key(info, "timings.json"), json.dumps({
+            "source_key": key, "file_name": info["file_name"], "event_time": event_time,
+            "worker_start": started, "worker_end": time.time(), "cold_start": cold,
+            "memory_mb": os.environ.get("AWS_LAMBDA_FUNCTION_MEMORY_SIZE"),
+            "chunks": indexed, "steps": timer.steps,
+        }).encode("utf-8"), "application/json")
         tag_upload(bucket, key, "indexed", chunks=indexed)
-        log.info("Indexed %s for user %s case %s: %d chunks (%d stale removed)",
-                 info["file_name"], info["user_id"][:12], info["case"], indexed, removed)
+        log.info("Indexed %s for user %s case %s: %d chunks (%d stale removed) in %.1fs: %s",
+                 info["file_name"], info["user_id"][:12], info["case"], indexed, removed,
+                 time.time() - started, timer.summary())
         return "indexed"
     except Exception as e:
         log.exception("Failed %s", key)
@@ -162,7 +213,8 @@ def handler(event, context):
         bucket = rec["s3"]["bucket"]["name"]
         key = urllib.parse.unquote_plus(rec["s3"]["object"]["key"])
         try:
-            results.append({"key": key, "status": process(bucket, key, rec["s3"]["object"].get("size"))})
+            results.append({"key": key, "status": process(bucket, key, rec["s3"]["object"].get("size"),
+                                                          rec.get("eventTime"))})
         except Exception:
             failures.append({"itemIdentifier": message_id})
     log.info("Batch results: %s", results)
