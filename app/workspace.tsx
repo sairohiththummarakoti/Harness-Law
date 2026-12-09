@@ -19,6 +19,7 @@ import { EB1AGuide, CriterionSymbol, criterionDisplayName } from "@/components/e
 import { UscisGuidanceUpdates } from "@/components/uscis-guidance-updates";
 import { EvidenceDrive } from "@/components/evidence-drive";
 import { EvidenceAsk } from "@/components/evidence-ask";
+import { GrammarlyDraftEditor } from "@/components/grammarly-draft-editor";
 import { AnalyticsTracker } from "@/components/analytics-tracker";
 import { EvidenceRequestError, uploadEvidenceFile, readEvidenceFile, deleteEvidenceItem, renameEvidenceItem } from "@/lib/evidence-client";
 import DriveConnect, { type ConnectedEvidenceLocation } from "./drive-connect";
@@ -794,48 +795,50 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
 
   function draftScreen() {
     const composition = state.composition;
-    const draftAccess = state.attorneyDraftAccess ?? "read_comment";
-    const claimReviews = draftReviews.filter(r => r.targetType === "claim");
-    const accessControl = (
-      <section className="panel" style={{ marginBottom: 16 }}>
-        <div className="panel-header">
-          <div>
-            <h2>Attorney Case Draft Access</h2>
-            <p className="field-help" style={{ margin: 0 }}>
-              Choose whether your assigned attorney can only read and leave comments on your case draft, or directly edit it too.
-            </p>
-          </div>
-          <Pill tone={draftAccess === "edit" ? "green" : "amber"}>
-            {draftAccess === "edit" ? "Read, comment & edit" : "Read & comment only"}
-          </Pill>
-        </div>
-        <div className="panel-body" style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-          <button
-            type="button"
-            className={`button small ${draftAccess === "read_comment" ? "primary" : "secondary"}`}
-            disabled={controlsDisabled}
-            onClick={() => {
-              dispatch({ type: "attorney_draft_access", access: "read_comment" });
-              notify("Attorney access set to Read & comment only.");
-            }}
-          >
-            Read &amp; comment only
-          </button>
-          <button
-            type="button"
-            className={`button small ${draftAccess === "edit" ? "primary" : "secondary"}`}
-            disabled={controlsDisabled}
-            onClick={() => {
-              dispatch({ type: "attorney_draft_access", access: "edit" });
-              notify("Attorney granted Read, comment & edit access.");
-            }}
-          >
-            Read, comment &amp; edit
-          </button>
-        </div>
-      </section>
-    );
-    return <><div className="page-heading"><div><span className="eyebrow">06 · SHAPE YOUR STORY</span><h1>Case draft</h1><p className="title-subtitle">Every paragraph, source, and review in one place.</p></div>{composition && <div className="heading-actions"><button className="button secondary" onClick={downloadDraft}><ArrowDownToLine size={16} />Download draft</button></div>}</div><nav className="case-draft-tabs" aria-label="Case draft views"><button className={page === "composition" ? "active" : ""} aria-current={page === "composition" ? "page" : undefined} onClick={() => navigate("composition")}>Choose sections</button><button className={page === "draft" ? "active" : ""} aria-current={page === "draft" ? "page" : undefined} onClick={() => navigate("draft")}>Working draft</button></nav>{accessControl}{!composition ? <div className="panel"><EmptyState icon={<BookOpen size={32} />} title="Your story is ready to come together" action={<button className="button primary" onClick={() => navigate("composition")}>Choose your sections<ChevronRight size={16} /></button>}>Select your current criterion results to create a versioned working draft. Sections with gaps remain clearly identified.</EmptyState></div> : <><div className={`notice ${composition.stale ? "warning" : "info"}`}><BookOpen size={20} /><p><strong>Working draft · Composition v{composition.version}.</strong> {composition.stale ? "A dependency or selected result changed. This draft is out of date. Create a new composition before recording reviews." : "This preparation draft is editable and is not a filing-ready document. Material edits require renewed evidence support and human review."}</p></div><div className="draft-document"><div className="draft-document-heading"><span className="document-eyebrow">APPLICANT PREPARATION · {isSample ? "FICTIONAL SAMPLE" : "PRIVATE WORKSPACE"}</span><h2 className="draft-title">The professional record of<br />{state.profile.fullName || "the applicant"}</h2><p>{state.professional.field || "Professional field not yet entered"}</p><div className="draft-version">Composition v{composition.version} · {dateLabel(composition.createdAt)}<span>{composition.selected.map(s => `${s.criterion} r${s.revision}`).join(" · ")}</span></div></div>{composition.claims.map(claim => <ClaimCard key={claim.id} claim={claim} target="composition" stale={composition.stale} dispatch={dispatch} openSource={openSource} openHistory={claim => setModal({ kind: "history", claim })} notify={notify} />)}<div className="notice warning"><AlertCircle size={18} /><p>Omitted selected criteria: {state.criteria.filter(c => !composition.selected.some(s => s.criterion === c)).join(", ") || "None"}. Official form mapping, final exhibit pagination, and filing output remain unavailable.</p></div></div></>}{claimReviews.length > 0 && <section className="panel history-panel"><div className="panel-header"><h3>Attorney Comments &amp; Reviews ({claimReviews.length})</h3><MessageSquare size={17} /></div><div className="panel-body" style={{ display: "grid", gap: 8 }}>{claimReviews.map(rev => <div key={rev.id} className="notice info" style={{ justifyContent: "space-between", alignItems: "flex-start" }}><div style={{ width: "100%" }}><div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 4 }}><strong>{rev.attorneyName} · {readable(rev.status)}</strong><small>{new Date(rev.createdAt * 1000).toLocaleString()}</small></div><p style={{ margin: 0 }}>{rev.note}</p></div></div>)}</div></section>}{!!state.compositionHistory?.length && <section className="panel history-panel"><div className="panel-header"><h3>Composition history</h3><History size={17} /></div><div className="panel-body">{state.compositionHistory.map((item, index) => <details className="history-entry" key={`${item.id}-${item.version}-${index}`}><summary>Composition v{item.version} · {dateLabel(item.createdAt)} · {item.claims.length} paragraphs</summary><p className="field-help">Pinned results: {item.selected.map(s => `${s.criterion} r${s.revision}`).join(", ")}. Historical reviews apply only to this version.</p>{item.claims.map(c => <p key={c.id}>{c.text}</p>)}<button className="link-button" onClick={() => downloadText([`HARNESS LAW — HISTORICAL WORKING DRAFT v${item.version}`, "NOT FOR FILING. This is a historical snapshot and may have outdated sources.", ...item.claims.map(c => c.text)].join("\n\n"), `harness-law-history-v${item.version}.txt`)}><ArrowDownToLine size={14} />Download this version</button></details>)}</div></section>}</>;
+    const claimReviews = draftReviews
+      .filter(r => r.targetType === "claim")
+      .map(r => ({ id: r.id, targetId: r.targetId, authorName: r.attorneyName, status: r.status, note: r.note, createdAt: r.createdAt }));
+
+    return <>
+      <div className="page-heading">
+        <div><span className="eyebrow">06 · SHAPE YOUR STORY</span><h1>Case draft</h1><p className="title-subtitle">Draft, polish, and collaborate with your attorney in one distraction-free workspace.</p></div>
+        {composition && <div className="heading-actions"><button className="button secondary" onClick={downloadDraft}><ArrowDownToLine size={16} />Download draft</button></div>}
+      </div>
+      <nav className="case-draft-tabs" aria-label="Case draft views">
+        <button className={page === "composition" ? "active" : ""} aria-current={page === "composition" ? "page" : undefined} onClick={() => navigate("composition")}>Choose sections</button>
+        <button className={page === "draft" ? "active" : ""} aria-current={page === "draft" ? "page" : undefined} onClick={() => navigate("draft")}>Working draft</button>
+      </nav>
+
+      <GrammarlyDraftEditor
+        role="petitioner"
+        caseState={state}
+        comments={claimReviews}
+        onSaveClaimEdit={(target, claimId, text) => {
+          dispatch({ type: "edit_claim", target, claimId, text });
+          notify("New paragraph revision saved.");
+        }}
+        onChangeAccess={access => {
+          dispatch({ type: "attorney_draft_access", access });
+          notify(access === "edit" ? "Attorney granted Read, comment & edit access." : "Attorney access set to Read & comment only.");
+        }}
+        onToggleLock={(target, claimId, locked) => {
+          dispatch({ type: "lock_claim", target, claimId, locked });
+          notify(locked ? "Section locked." : "Section unlocked.");
+        }}
+        onMarkApplicantReviewed={(target, claimId) => {
+          dispatch({ type: "review_claim", target, claimId, reviewStatus: "applicant_reviewed" });
+          notify("Marked applicant reviewed.");
+        }}
+        onAddManualSection={(criterion, text) => {
+          dispatch({ type: "manual_section", criterion, text });
+          notify(`Added manual section for ${criterion}.`);
+        }}
+        onOpenEvidence={sourceId => setModal({ kind: "evidence", sourceId })}
+        onDownload={downloadDraft}
+      />
+
+      {!!state.compositionHistory?.length && <section className="panel history-panel" style={{ marginTop: 16 }}><div className="panel-header"><h3>Composition history</h3><History size={17} /></div><div className="panel-body">{state.compositionHistory.map((item, index) => <details className="history-entry" key={`${item.id}-${item.version}-${index}`}><summary>Composition v{item.version} · {dateLabel(item.createdAt)} · {item.claims.length} paragraphs</summary><p className="field-help">Pinned results: {item.selected.map(s => `${s.criterion} r${s.revision}`).join(", ")}. Historical reviews apply only to this version.</p>{item.claims.map(c => <p key={c.id}>{c.text}</p>)}<button className="link-button" onClick={() => downloadText([`HARNESS LAW — HISTORICAL WORKING DRAFT v${item.version}`, "NOT FOR FILING. This is a historical snapshot and may have outdated sources.", ...item.claims.map(c => c.text)].join("\n\n"), `harness-law-history-v${item.version}.txt`)}><ArrowDownToLine size={14} />Download this version</button></details>)}</div></section>}
+    </>;
   }
 
   function reviewScreen() {

@@ -26,6 +26,7 @@ import type { AttorneyReviewRecord } from "@/lib/attorney/cases";
 import EvidenceReviewSystem from "./evidence-review";
 import LegalReviewModule from "./legal-review";
 import PetitionEditor from "./petition-editor";
+import { GrammarlyDraftEditor } from "@/components/grammarly-draft-editor";
 import styles from "./attorney.module.css";
 
 type NavId =
@@ -170,8 +171,6 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
   const [taskFilterStatus, setTaskFilterStatus] = useState<"all" | TaskStatus>("all");
   const [msgText, setMsgText] = useState("");
   const [claimNotes, setClaimNotes] = useState<Record<string, string>>({});
-  const [editingDraftClaim, setEditingDraftClaim] = useState<{ target: string; claimId: string } | null>(null);
-  const [editingDraftText, setEditingDraftText] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiOutput, setAiOutput] = useState("");
 
@@ -265,26 +264,6 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
       setNotice(successMsg);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed.");
-    } finally { setBusy(false); }
-  }
-
-  async function commentOnClaim(caseId: string, claimId: string) {
-    const note = (claimNotes[claimId] || "").trim();
-    if (busy || !note) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const res = await fetch(`/api/attorney/cases/${encodeURIComponent(caseId)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Harness-Account": userId },
-        body: JSON.stringify({ targetType: "claim", targetId: claimId, status: "comment", note }),
-      });
-      const json = await res.json() as { error?: string };
-      if (!res.ok) throw new Error(json.error || "Could not post comment.");
-      setClaimNotes(prev => ({ ...prev, [claimId]: "" }));
-      await refreshPortal();
-      setNotice("Comment added to petitioner draft.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not post comment.");
     } finally { setBusy(false); }
   }
 
@@ -767,141 +746,53 @@ export default function AttorneyDashboard({ attorney, userId }: { attorney: Atto
                   />
                 )}
 
-                {caseSubView === "applicant-draft" && (() => {
-                  const canEditDraft = selectedCase.state.attorneyDraftAccess === "edit";
-                  const draftEntries = [
-                    ...Object.entries(selectedCase.state.runs || {}).flatMap(([cid, run]) =>
-                      (run.result?.claims || []).map(claim => ({ target: cid, label: cid, claim })),
-                    ),
-                    ...(selectedCase.state.composition?.claims || []).map(claim => ({
-                      target: "composition",
-                      label: "Final Composition",
-                      claim,
-                    })),
-                  ];
-                  return (
-                    <div className={styles.card}>
-                      <div className={styles.cardHead}>
-                        <div>
-                          <h2>Petitioner AI &amp; Working Draft · {selectedCase.applicantName}</h2>
-                          <small style={{ color: "var(--at-muted)", fontSize: 12 }}>
-                            {canEditDraft
-                              ? "The petitioner granted you Read, Comment & Edit access to their draft."
-                              : "Read & Comment only — direct editing is locked until the petitioner enables edit access in their workspace."}
-                          </small>
-                        </div>
-                        <span className={canEditDraft ? styles.pillGreen : styles.pillAmber}>
-                          {canEditDraft ? "Access: Read, Comment & Edit" : "Access: Read & Comment Only"}
-                        </span>
-                      </div>
-                      <div className={styles.cardBody} style={{ display: "grid", gap: 12 }}>
-                        {draftEntries.length === 0 ? (
-                          <small style={{ color: "var(--at-muted)" }}>The petitioner has not generated or assembled any case draft paragraphs yet.</small>
-                        ) : draftEntries.map(({ target, label, claim }) => {
-                          const claimComments = reviews.filter(r => r.caseId === selectedCase.caseId && r.targetId === claim.id);
-                          const isEditingThis = editingDraftClaim?.target === target && editingDraftClaim?.claimId === claim.id;
-                          return (
-                            <article key={`${target}-${claim.id}`} className={styles.claimCard}>
-                              <div className={styles.row} style={{ justifyContent: "space-between" }}>
-                                <strong>{label} · Revision {claim.revision}</strong>
-                                <div className={styles.row}>
-                                  <span className={claim.reviewStatus === "attorney_reviewed" ? styles.pillGreen : styles.pillAmber}>
-                                    {claim.reviewStatus.replace("_", " ")}
-                                  </span>
-                                  {claim.locked && <span className={styles.pillCyan}>Locked</span>}
-                                </div>
-                              </div>
-
-                              {isEditingThis ? (
-                                <div style={{ display: "grid", gap: 8 }}>
-                                  <textarea
-                                    className={styles.textarea}
-                                    rows={5}
-                                    value={editingDraftText}
-                                    onChange={e => setEditingDraftText(e.target.value)}
-                                  />
-                                  <div className={styles.row}>
-                                    <button
-                                      type="button"
-                                      className={styles.btnPrimary}
-                                      disabled={busy || !editingDraftText.trim()}
-                                      onClick={() => {
-                                        void portalAction({
-                                          action: "edit_applicant_draft",
-                                          caseId: selectedCase.caseId,
-                                          target,
-                                          claimId: claim.id,
-                                          text: editingDraftText,
-                                        }, "Petitioner draft updated.");
-                                        setEditingDraftClaim(null);
-                                      }}
-                                    >
-                                      Save Draft Edit
-                                    </button>
-                                    <button type="button" className={styles.btnSecondary} onClick={() => setEditingDraftClaim(null)}>
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <p className={styles.claimText}>{claim.text}</p>
-                              )}
-
-                              {claimComments.length > 0 && (
-                                <div style={{ display: "grid", gap: 6, paddingLeft: 10, borderLeft: "2px solid var(--border-subtle)" }}>
-                                  {claimComments.map(rev => (
-                                    <div key={rev.id} style={{ fontSize: 12 }}>
-                                      <strong>{rev.status === "comment" ? "Comment" : rev.status.replace("_", " ")}:</strong> {rev.note}{" "}
-                                      <span style={{ color: "var(--at-muted)" }}>({new Date(rev.createdAt * 1000).toLocaleString()})</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-
-                              <div style={{ display: "flex", gap: 6 }}>
-                                <input
-                                  className={styles.input}
-                                  placeholder="Add comment or feedback on this paragraph…"
-                                  value={claimNotes[claim.id] ?? ""}
-                                  onChange={e => setClaimNotes(prev => ({ ...prev, [claim.id]: e.target.value }))}
-                                />
-                                <button
-                                  type="button"
-                                  className={styles.btnSecondary}
-                                  disabled={busy || !(claimNotes[claim.id] || "").trim()}
-                                  onClick={() => void commentOnClaim(selectedCase.caseId, claim.id)}
-                                >
-                                  Comment
-                                </button>
-                              </div>
-
-                              <div className={styles.row}>
-                                <button
-                                  type="button"
-                                  className={styles.btnSecondary}
-                                  disabled={busy || !canEditDraft || claim.locked}
-                                  title={canEditDraft ? "Edit petitioner draft text" : "Disabled: petitioner granted Read & Comment access only"}
-                                  onClick={() => {
-                                    setEditingDraftClaim({ target, claimId: claim.id });
-                                    setEditingDraftText(claim.text);
-                                  }}
-                                >
-                                  {canEditDraft ? "Edit Draft Text" : "Edit Locked (Read & Comment Only)"}
-                                </button>
-                                <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => void reviewClaim(selectedCase.caseId, claim.id, true)}>
-                                  <CheckCircle2 size={14} /> Approve &amp; Lock
-                                </button>
-                                <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => void reviewClaim(selectedCase.caseId, claim.id, false)}>
-                                  Request Revision
-                                </button>
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })()}
+                {caseSubView === "applicant-draft" && (
+                  <GrammarlyDraftEditor
+                    role="attorney"
+                    caseState={selectedCase.state}
+                    comments={reviews
+                      .filter(r => r.caseId === selectedCase.caseId)
+                      .map(r => ({
+                        id: r.id,
+                        targetId: r.targetId,
+                        authorName: attorney.name,
+                        status: r.status,
+                        note: r.note,
+                        createdAt: r.createdAt,
+                      }))}
+                    busy={busy}
+                    onSaveClaimEdit={async (target, claimId, text) => {
+                      await portalAction({
+                        action: "edit_applicant_draft",
+                        caseId: selectedCase.caseId,
+                        target,
+                        claimId,
+                        text,
+                      }, "Petitioner draft updated.");
+                    }}
+                    onPostComment={async (claimId, note) => {
+                      if (busy || !note.trim()) return;
+                      setBusy(true); setError(""); setNotice("");
+                      try {
+                        const res = await fetch(`/api/attorney/cases/${encodeURIComponent(selectedCase.caseId)}`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json", "X-Harness-Account": userId },
+                          body: JSON.stringify({ targetType: "claim", targetId: claimId, status: "comment", note }),
+                        });
+                        const json = await res.json() as { error?: string };
+                        if (!res.ok) throw new Error(json.error || "Could not post comment.");
+                        await refreshPortal();
+                        setNotice("Comment posted to petitioner draft.");
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Could not post comment.");
+                      } finally { setBusy(false); }
+                    }}
+                    onApproveClaim={async (claimId, approve) => {
+                      await reviewClaim(selectedCase.caseId, claimId, approve);
+                    }}
+                    onOpenEvidence={docId => openCaseWorkspace(selectedCase.caseId, "evidence-review", docId)}
+                  />
+                )}
 
                 {caseSubView === "petition-draft" && (
                   <PetitionEditor
