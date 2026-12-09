@@ -89,6 +89,16 @@ def test_reindex_deletes_chunks_that_no_longer_exist(monkeypatch):
     assert deletes == ["europepmc__paper::0002", "europepmc__paper::0003", "europepmc__paper::0004"]
 
 
+def test_indexing_records_embed_and_index_steps(monkeypatch):
+    import worker
+    monkeypatch.setattr(rag_store, "embed_many", lambda texts: [fake_vector(t) for t in texts])
+    capture_bulk(monkeypatch)
+    timer = worker.StepTimer()
+    indexer.index_chunks([chunk(0), chunk(1)], FakeOpenSearch(), "test-index", timer=timer)
+    assert [s["step"] for s in timer.steps] == ["embed", "index"]
+    assert timer.steps[0]["chunks"] == 2 and all(s["end"] >= s["start"] for s in timer.steps)
+
+
 def test_empty_chunks_are_skipped(monkeypatch):
     monkeypatch.setattr(rag_store, "embed_many", lambda texts: [fake_vector(t) for t in texts])
     sent = capture_bulk(monkeypatch)

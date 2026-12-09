@@ -1,0 +1,51 @@
+# RAG evaluation: Arize Phoenix tracing + RAGAS scores
+
+Runs the questions in `golden_set.jsonl` through the same code `rag-ask` uses, from a laptop.
+Each question becomes one trace in Phoenix (retrieval chunks + scores, the Qwen3 prompt, answer and tokens),
+then RAGAS scores it. Nothing in AWS changes; a full run of 10 questions costs a few cents on Bedrock.
+
+## Setup (once)
+    /opt/homebrew/bin/python3.12 -m venv ~/harness-work/eval-venv
+    source ~/harness-work/eval-venv/bin/activate
+    pip install arize-phoenix ragas langchain-aws openinference-instrumentation-bedrock opentelemetry-sdk boto3 "opensearch-py>=2.4,<4" requests
+
+## Run
+    phoenix serve                                    # terminal 1, UI at http://localhost:6006
+    export AWS_PROFILE=harness                       # terminal 2
+    python eval/run_eval.py --user-id <hashed user id> --case test --limit 3 --no-ragas   # tracing only
+    python eval/run_eval.py --user-id <hashed user id> --case test                          # tracing + RAGAS
+
+## Metrics
+| Metric | Step | Meaning |
+| --- | --- | --- |
+| llm_context_precision_with_reference | retrieval | relevant chunks ranked at the top |
+| context_recall | retrieval | retrieved chunks contain every fact the reference needs |
+| faithfulness | generation | every claim in the answer is supported by the chunks |
+| answer_relevancy | generation | the answer addresses the question |
+| answer_correctness | generation | the answer matches the reference |
+| hit_rate | retrieval | the expected file is among the top k |
+| refusal_accuracy | generation | unanswerable questions get "not found" |
+
+Results: `eval/reports/eval-<time>.csv` (per question) and `-summary.json`; scores are also attached to each trace in Phoenix.
+The judge model defaults to the same Qwen3 model as the app (`--judge-model` to change).
+
+## Whole pipeline in one trace (`trace_pipeline.py`)
+
+Uploads a file the same way the portal does, waits for the evidence-worker, and draws every step
+in Phoenix with its real start and end time, followed by your question(s), all in **one trace**
+(project `harness-pipeline`):
+
+```
+python document-pipeline/eval/trace_pipeline.py --user-id $U \
+  --pdf ~/Downloads/Demo-Press-and-Membership-Evidence.pdf \
+  --question "Which magazine featured Arjun Mehra and when?"
+```
+
+Steps shown: upload to S3 → SQS wait → evidence-worker (download, Docling convert, document.txt,
+docling.json, chunking, chunks.jsonl, Titan embeddings, OpenSearch index) → question (Titan embeds
+the question, OpenSearch k-NN, Qwen3 answer). The terminal prints the same times as a table.
+
+- Needs the worker version that writes `derived/upload-<hash>/timings.json` (deployed on merge to main).
+- `--pdf` uploads into folder `pipeline-demo`; that file is indexed for the user but is not listed in the
+  portal (the portal lists files from its own database). To trace a file uploaded in the portal, use `--latest`.
+- `--scope file|case|all` sets what the question searches (default: only this file).
