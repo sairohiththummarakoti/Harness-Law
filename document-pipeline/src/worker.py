@@ -97,8 +97,21 @@ def s3_records(event):
             yield msg["messageId"], rec
 
 
+PIPELINE_TAGS = ("pipeline-status", "chunks", "pipeline-reason")
+PURGE_TAG = "harness-purge"   # test uploads: an S3 lifecycle rule deletes objects with harness-purge=true
+
+
+def current_tags(bucket, key):
+    try:
+        return {t["Key"]: t["Value"] for t in s3.get_object_tagging(Bucket=bucket, Key=key)["TagSet"]}
+    except Exception:
+        return {}
+
+
 def tag_upload(bucket, key, status, chunks=None, reason=None):
-    tags = [{"Key": "pipeline-status", "Value": status}]
+    """Sets the pipeline tags and keeps any other tags on the upload (e.g. harness-purge)."""
+    tags = [{"Key": k, "Value": v} for k, v in current_tags(bucket, key).items() if k not in PIPELINE_TAGS]
+    tags.append({"Key": "pipeline-status", "Value": status})
     if chunks is not None:
         tags.append({"Key": "chunks", "Value": str(chunks)})
     if reason:
@@ -106,8 +119,9 @@ def tag_upload(bucket, key, status, chunks=None, reason=None):
     s3.put_object_tagging(Bucket=bucket, Key=key, Tagging={"TagSet": tags})
 
 
-def put(bucket, key, body, content_type):
-    s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type)
+def put(bucket, key, body, content_type, tagging=None):
+    extra = {"Tagging": tagging} if tagging else {}
+    s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type, **extra)
 
 
 def chunk_records(chunks, info, bucket, key):
@@ -153,6 +167,8 @@ def process(bucket, key, size=None, event_time=None):
         tag_upload(bucket, key, "processing")
         with timer.step("download", bytes=size):
             s3.download_file(bucket, key, local)
+        # derived files of a test upload are purged together with it
+        derived_tags = f"{PURGE_TAG}=true" if current_tags(bucket, key).get(PURGE_TAG) == "true" else None
         if _converter is None:
             with timer.step("docling_load"):
                 converter()
@@ -162,11 +178,11 @@ def process(bucket, key, size=None, event_time=None):
 
         with timer.step("write_txt") as rec:
             text = doc.export_to_markdown().encode("utf-8")
-            put(bucket, paths.derived_key(info, "document.txt"), text, "text/plain; charset=utf-8")
+            put(bucket, paths.derived_key(info, "document.txt"), text, "text/plain; charset=utf-8", derived_tags)
             rec["bytes"] = len(text)
         with timer.step("write_json") as rec:
             body = json.dumps(doc.export_to_dict(), ensure_ascii=False).encode("utf-8")
-            put(bucket, paths.derived_key(info, "docling.json"), body, "application/json")
+            put(bucket, paths.derived_key(info, "docling.json"), body, "application/json", derived_tags)
             rec["bytes"] = len(body)
 
         with timer.step("chunk") as rec:
@@ -175,7 +191,7 @@ def process(bucket, key, size=None, event_time=None):
             rec["max_tokens"] = max((c.get("token_count") or 0 for c in chunks), default=0)
         with timer.step("write_jsonl") as rec:
             body = ("\n".join(json.dumps(c, ensure_ascii=False) for c in chunks) + "\n").encode("utf-8")
-            put(bucket, paths.derived_key(info, "chunks.jsonl"), body, "application/x-ndjson")
+            put(bucket, paths.derived_key(info, "chunks.jsonl"), body, "application/x-ndjson", derived_tags)
             rec["bytes"] = len(body)
 
         # index_chunks adds its own "embed" (Titan) and "index" (OpenSearch bulk) steps
@@ -186,7 +202,7 @@ def process(bucket, key, size=None, event_time=None):
             "worker_start": started, "worker_end": time.time(), "cold_start": cold,
             "memory_mb": os.environ.get("AWS_LAMBDA_FUNCTION_MEMORY_SIZE"),
             "chunks": indexed, "steps": timer.steps,
-        }).encode("utf-8"), "application/json")
+        }).encode("utf-8"), "application/json", derived_tags)
         tag_upload(bucket, key, "indexed", chunks=indexed)
         log.info("Indexed %s for user %s case %s: %d chunks (%d stale removed) in %.1fs: %s",
                  info["file_name"], info["user_id"][:12], info["case"], indexed, removed,
