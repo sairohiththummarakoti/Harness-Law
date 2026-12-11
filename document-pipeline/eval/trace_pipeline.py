@@ -40,6 +40,7 @@ os.environ.setdefault("AWS_REGION", "us-east-2")
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-2")
 os.environ.setdefault("OPENSEARCH_ENDPOINT", "https://qu0oqn3pe6mqgizgh4qh.aoss.us-east-2.on.aws")
 os.environ.setdefault("EVIDENCE_INDEX", "evidence-chunks")
+os.environ.setdefault("VECTOR_STORE", "s3vectors")       # live store; VECTOR_STORE=opensearch for the old one
 
 import boto3  # noqa: E402
 
@@ -65,7 +66,7 @@ STEP_LABELS = {
     "chunk": ("chunk: HybridChunker, 1000 tokens + 100 overlap", "CHAIN"),
     "write_jsonl": ("save chunks.jsonl", "CHAIN"),
     "embed": ("Titan V2: embed chunks", "EMBEDDING"),
-    "index": ("OpenSearch: index vectors", "CHAIN"),
+    "index": ("Vector store: index vectors", "CHAIN"),
 }
 
 s3 = boto3.client("s3", region_name="us-east-2")
@@ -197,13 +198,19 @@ def ask(tracer, parent, question, user_id, info, k, scope):
     flt = rag_store.search_filter(
         doc_id=info["file_id"] if scope == "file" else None, include_back_matter=True,
         user_ids=[user_id], case=info["case"] if scope in ("file", "case") else None)
-    knn = {"vector": vector, "k": k}
-    if flt:
-        knn["filter"] = flt
-    resp = rag_store.client().search(index=settings.EVIDENCE_INDEX, body={
-        "size": k, "_source": {"excludes": [rag_store.VECTOR_FIELD]},
-        "query": {"knn": {rag_store.VECTOR_FIELD: knn}}})
-    hits = [{"score": h["_score"], **h["_source"]} for h in resp["hits"]["hits"]]
+    if settings.VECTOR_STORE == "s3vectors":
+        import vector_s3
+        hits = vector_s3.query(vector, k, doc_id=info["file_id"] if scope == "file" else None,
+                               include_back_matter=True, user_ids=[user_id],
+                               case=info["case"] if scope in ("file", "case") else None)
+    else:
+        knn = {"vector": vector, "k": k}
+        if flt:
+            knn["filter"] = flt
+        resp = rag_store.client().search(index=settings.EVIDENCE_INDEX, body={
+            "size": k, "_source": {"excludes": [rag_store.VECTOR_FIELD]},
+            "query": {"knn": {rag_store.VECTOR_FIELD: knn}}})
+        hits = [{"score": h["_score"], **h["_source"]} for h in resp["hits"]["hits"]]
     t2 = time.time()
     prompt = rag_answer.build_prompt(question, hits)
     answer, usage = rag_answer.call_llm(prompt, system=ask_api.EVIDENCE_PROMPT) if hits else ("No chunks found.", {})
@@ -222,7 +229,8 @@ def ask(tracer, parent, question, user_id, info, k, scope):
         docs[f"{p}.content"] = h.get("text", "")
         docs[f"{p}.score"] = float(h.get("score") or 0)
         docs[f"{p}.metadata"] = json.dumps({"file_name": h.get("file_name"), "pages": h.get("pages")})
-    add_span(tracer, f"4.2 OpenSearch: k-NN search, top {k}", q, t1, t2, "RETRIEVER",
+    store = "S3 Vectors" if settings.VECTOR_STORE == "s3vectors" else "OpenSearch"
+    add_span(tracer, f"4.2 {store}: k-NN search, top {k}", q, t1, t2, "RETRIEVER",
              {"input.value": question, "retrieval.k": k, "retrieval.hits": len(hits), **docs})
     add_span(tracer, "4.3 Qwen3: write the answer", q, t2, t3, "LLM", {
         "llm.model_name": settings.LLM_MODEL_ID, "input.value": prompt, "output.value": answer,
@@ -231,7 +239,7 @@ def ask(tracer, parent, question, user_id, info, k, scope):
         "llm.token_count.total": usage.get("totalTokens")})
     q.end(end_time=ns(t3))
     return {"answer": answer, "hits": hits, "usage": usage,
-            "rows": [("Titan V2: embed question", t1 - t0), (f"OpenSearch: k-NN top {k}", t2 - t1),
+            "rows": [("Titan V2: embed question", t1 - t0), (f"{store}: k-NN top {k}", t2 - t1),
                      ("Qwen3: write the answer", t3 - t2)], "total": t3 - t0}
 
 
@@ -322,7 +330,7 @@ def main():
     for i, st in enumerate(timings["steps"], 1):
         label, kind = STEP_LABELS.get(st["step"], (st["step"], "CHAIN"))
         facts = {k: v for k, v in st.items() if k not in ("step", "start", "end")}
-        extra = ", ".join(f"{k} {v}" for k, v in facts.items() if k in ("pdf_type", "route", "pages", "chunks", "ocr", "textract_pages",
+        extra = ", ".join(f"{k} {v}" for k, v in facts.items() if k in ("store", "pdf_type", "route", "pages", "chunks", "ocr", "textract_pages",
                                                                   "parts", "parallel", "where", "cold", "reason",
                                                                   "error"))
         name = f"3.{i} {label}" + (f" ({extra})" if extra else "")

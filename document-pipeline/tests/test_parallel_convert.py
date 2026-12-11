@@ -120,4 +120,5 @@ def test_warm_ping_loads_models(monkeypatch):
     loaded = []
     monkeypatch.setattr(worker, "_converters", {})
     monkeypatch.setattr(worker, "converter", lambda ocr=None: loaded.append(ocr))
-    assert worker.handler({"warm": 1}, None)["warm"] == 1 and loaded == [False]
+    monkeypatch.setattr(worker.settings, "WARM_OCR", True)
+    assert worker.handler({"warm": 1}, None)["warm"] == 1 and loaded == [False, True]

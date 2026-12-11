@@ -143,8 +143,30 @@ def handle_convert_pages(req):
         return {"error": f"{type(e).__name__}: {e}"[:500]}
 
 
+SAMPLE_PDF = "/opt/tests/data/citation_table.pdf"   # baked into the image (tests/), one page with a table
+_primed = set()
+
+
+def prime(ocr):
+    """Load the Docling models for real: Docling loads them on the first conversion, not when the converter
+    is created, so the warm-up converts a one-page sample (takes the 20-35 s first-conversion cost off uploads)."""
+    conv = converter(ocr)
+    if ocr in _primed:
+        return
+    try:
+        from docling.datamodel.base_models import InputFormat
+        if hasattr(conv, "initialize_pipeline"):
+            conv.initialize_pipeline(InputFormat.PDF)
+        if os.path.exists(SAMPLE_PDF):
+            conv.convert(SAMPLE_PDF, page_range=(1, 1))
+        _primed.add(ocr)
+    except Exception as e:
+        log.warning("Docling warm-up conversion failed (ocr=%s): %s", ocr, e)
+
+
 def handle_warm(event):
-    """Keep-warm ping: load the Docling models in this container and, for warm=N, in N-1 more at once."""
+    """Keep-warm ping: load the Docling models (with a sample conversion) in this container and, for warm=N,
+    in N-1 more containers at the same time."""
     global _cold
     n, started = int(event.get("warm") or 1), time.time()
     futures = []
@@ -154,9 +176,9 @@ def handle_warm(event):
         payload = json.dumps({"warm": 1, "child": True, "hold": event.get("hold", 2)}).encode()
         futures = [pool.submit(lambda_client().invoke, FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"],
                                InvocationType="RequestResponse", Payload=payload) for _ in range(n - 1)]
-    converter(False)
+    prime(False)
     if settings.WARM_OCR:
-        converter(True)
+        prime(True)
     _cold = False
     if event.get("child"):
         time.sleep(float(event.get("hold", 2)))               # overlap with the others -> separate containers
