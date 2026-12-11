@@ -55,6 +55,7 @@ KIND = "openinference.span.kind"
 # worker step -> (label, Phoenix span kind)
 STEP_LABELS = {
     "download": ("download from S3", "CHAIN"),
+    "classify": ("PyMuPDF: classify pages (text / scanned)", "CHAIN"),
     "docling_load": ("load Docling models (cold start)", "CHAIN"),
     "docling_convert": ("Docling convert: PDF -> document (layout, OCR, tables)", "CHAIN"),
     "write_txt": ("save document.txt (readable text)", "CHAIN"),
@@ -150,10 +151,12 @@ def wait_for_worker(key, since, timeout):
 
 
 def read_derived(info, name):
-    try:
-        return s3.get_object(Bucket=BUCKET, Key=paths.derived_key(info, name))["Body"].read().decode("utf-8")
-    except s3.exceptions.NoSuchKey:
-        return None
+    for key in (paths.derived_key(info, name), paths.legacy_derived_key(info, name)):
+        try:
+            return s3.get_object(Bucket=BUCKET, Key=key)["Body"].read().decode("utf-8")
+        except s3.exceptions.NoSuchKey:
+            continue
+    return None
 
 
 def step_outputs(info, max_chars=60000):
@@ -179,11 +182,8 @@ def step_outputs(info, max_chars=60000):
 
 
 def read_timings(info):
-    try:
-        raw = s3.get_object(Bucket=BUCKET, Key=paths.derived_key(info, "timings.json"))["Body"].read()
-        return json.loads(raw)
-    except s3.exceptions.NoSuchKey:
-        return None
+    raw = read_derived(info, "timings.json")
+    return json.loads(raw) if raw else None
 
 
 # ---------- question side (same calls as rag-ask) ----------
@@ -320,7 +320,7 @@ def main():
     for i, st in enumerate(timings["steps"], 1):
         label, kind = STEP_LABELS.get(st["step"], (st["step"], "CHAIN"))
         facts = {k: v for k, v in st.items() if k not in ("step", "start", "end")}
-        extra = ", ".join(f"{k} {v}" for k, v in facts.items() if k in ("pages", "chunks", "ocr"))
+        extra = ", ".join(f"{k} {v}" for k, v in facts.items() if k in ("pdf_type", "route", "pages", "chunks", "ocr"))
         name = f"3.{i} {label}" + (f" ({extra})" if extra else "")
         attrs = {f"step.{k}": v for k, v in facts.items()}
         if st["step"] in outputs:

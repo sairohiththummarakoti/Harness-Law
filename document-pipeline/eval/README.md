@@ -62,3 +62,12 @@ python document-pipeline/eval/purge_uploads.py --user-id $U --tagged --yes    # 
 ```
 Also `--case <folder>`, `--since YYYY-MM-DD` and `--key <upload key>`. Portal uploads have a record in
 the portal database: delete those in the portal.
+
+## OCR routing and derived files
+
+- Before Docling, `src/classify.py` (PyMuPDF) labels each PDF native / scanned / hybrid. Native → Docling
+  with OCR off; scanned and hybrid → OCR on (hybrid moves to AWS Textract when that route is built).
+  The trace shows it as step `classify` with the type and route. `OCR_ROUTING=false` turns routing off
+  (then `DOCLING_OCR` applies to every PDF).
+- Derived files now go to `derived/users/.../upload-<hash>/` instead of `users/.../derived/...`, so the
+  worker's own outputs no longer trigger the S3 → SQS notification on `users/`. The scripts read both places.

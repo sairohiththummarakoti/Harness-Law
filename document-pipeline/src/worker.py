@@ -33,7 +33,7 @@ log = logging.getLogger()
 log.setLevel(logging.INFO)
 s3 = boto3.client("s3")
 
-_converter = None
+_converters = {}   # one Docling converter per OCR setting, loaded once per container
 _cold = True  # first invocation of this Lambda container
 
 
@@ -56,27 +56,27 @@ class StepTimer:
         return ", ".join(f"{s['step']} {s['end'] - s['start']:.2f}s" for s in self.steps if "end" in s)
 
 
-def converter():
-    """Docling converter for all supported formats, using the models baked into the image."""
-    global _converter
-    if _converter is None:
+def converter(ocr=None):
+    """Docling converter (OCR on or off for PDFs; images always OCR), models baked into the image."""
+    ocr = settings.DOCLING_OCR if ocr is None else ocr
+    if ocr not in _converters:
         import pdf_to_text
         from docling.datamodel.base_models import InputFormat
         from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
 
-        _converter = DocumentConverter(format_options={
-            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_to_text.build_pipeline_options()),
+        _converters[ocr] = DocumentConverter(format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_to_text.build_pipeline_options(do_ocr=ocr)),
             InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_to_text.build_pipeline_options(do_ocr=True)),
         })
-    return _converter
+    return _converters[ocr]
 
 
-def convert(local_path, extension):
+def convert(local_path, extension, ocr=None):
     """DoclingDocument for any supported file. PDFs go page-window by page-window."""
     import recovery
     import windows
 
-    conv = converter()
+    conv = converter(ocr)
     if extension == "pdf":
         doc = windows.convert_in_windows(
             lambda p, r: conv.convert(p, page_range=r).document, local_path, settings.PAGE_WINDOW)
@@ -148,11 +148,11 @@ def chunk_records(chunks, info, bucket, key):
 def process(bucket, key, size=None, event_time=None):
     """Returns a short status string. Raises on errors that are worth retrying."""
     global _cold
-    started, cold = time.time(), _cold
-    _cold = False
+    started = time.time()
     info = paths.parse_upload_key(key)
     if info is None:
         return "skipped"                      # derived files, healthchecks, other prefixes
+    cold, _cold = _cold, False                # first real upload in this container
     if not paths.is_supported(info):
         tag_upload(bucket, key, "unsupported", reason=f"file type .{info['extension']}")
         return "unsupported"
@@ -168,11 +168,18 @@ def process(bucket, key, size=None, event_time=None):
             s3.download_file(bucket, key, local)
         # derived files of a test upload are purged together with it
         derived_tags = f"{PURGE_TAG}=true" if current_tags(bucket, key).get(PURGE_TAG) == "true" else None
-        if _converter is None:
-            with timer.step("docling_load"):
-                converter()
-        with timer.step("docling_convert", ocr=settings.DOCLING_OCR) as rec:
-            doc = convert(local, info["extension"])
+        ocr, pdf_class = settings.DOCLING_OCR, None
+        if info["extension"] == "pdf" and settings.OCR_ROUTING:
+            with timer.step("classify") as rec:
+                import classify
+                pdf_class = classify.classify_pdf(local)
+                ocr = classify.ocr_for(pdf_class["pdf_type"])
+                rec.update(pdf_class, route=classify.route_for(pdf_class["pdf_type"]))
+        if ocr not in _converters:
+            with timer.step("docling_load", ocr=ocr):
+                converter(ocr)
+        with timer.step("docling_convert", ocr=ocr) as rec:
+            doc = convert(local, info["extension"], ocr)
             rec["pages"] = len(getattr(doc, "pages", None) or {})
 
         with timer.step("write_txt") as rec:

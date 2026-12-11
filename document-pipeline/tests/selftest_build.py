@@ -22,6 +22,11 @@ def check(condition, message):
         sys.exit(f"SELF-TEST FAILED: {message}")
 
 
+import classify  # noqa: E402  (PyMuPDF must be installed in the image)
+pdf_class = classify.classify_pdf(os.path.join(os.path.dirname(__file__), "data", "citation_table.pdf"))
+print(f"classify citation_table: {pdf_class}")
+check(pdf_class["pdf_type"] in ("native", "scanned", "hybrid"), "PyMuPDF decision layer runs in the image")
+
 doc, recovered = pdf_to_text.convert(os.path.join(os.path.dirname(__file__), "data", "citation_table.pdf"))
 md = doc.export_to_markdown()
 print(f"citation_table: recovered={recovered}, {len(md)} chars")
