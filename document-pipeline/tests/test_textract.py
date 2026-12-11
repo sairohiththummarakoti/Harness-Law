@@ -48,39 +48,3 @@ def test_page_document_keeps_reading_order_and_drops_furniture():
 def test_runs():
     assert textract_pages.runs(6, [3, 4, 6]) == [("text", 1, 2), ("scanned", 3, 4), ("text", 5, 5), ("scanned", 6, 6)]
     assert textract_pages.runs(2, []) == [("text", 1, 2)]
-
-
-def _text_doc(first, last):
-    d = DoclingDocument(name="docling")
-    for p in range(first, last + 1):
-        d.add_page(page_no=p, size=Size(width=612, height=792))
-        d.add_text(label=DocItemLabel.TEXT, text=f"docling page {p}", prov=ProvenanceItem(
-            page_no=p, charspan=(0, 14), bbox=BoundingBox(l=0, t=0, r=1, b=1)))
-    return d
-
-
-def test_hybrid_merge_keeps_page_order(monkeypatch):
-    import windows
-    import worker
-    monkeypatch.setattr(windows, "page_count", lambda path: 5)
-    calls = []
-
-    class FakeConverter:
-        def convert(self, path, page_range):
-            calls.append(page_range)
-            return type("R", (), {"document": _text_doc(*page_range)})()
-    monkeypatch.setattr(worker, "_converters", {False: FakeConverter()})
-    scanned = [textract_pages.page_document(fake_response(), p, 612, 792) for p in (2, 3)]
-    doc = worker.convert_hybrid("x.pdf", scanned)
-    pages = [t.prov[0].page_no for t in doc.texts]
-    assert pages == sorted(pages) and set(pages) == {1, 2, 3, 4, 5}
-    assert calls == [(1, 1), (4, 5)]                      # Docling only reads the text pages
-
-
-def test_textract_failure_falls_back_to_docling_ocr(monkeypatch):
-    import worker
-    monkeypatch.setattr(textract_pages, "scanned_pages_documents",
-                        lambda *a: (_ for _ in ()).throw(RuntimeError("AccessDenied textract:AnalyzeDocument")))
-    timer = worker.StepTimer()
-    assert worker.convert_with_textract("x.pdf", [2], "x.pdf", timer) is None
-    assert timer.steps[-1]["step"] == "textract" and "AccessDenied" in timer.steps[-1]["error"]

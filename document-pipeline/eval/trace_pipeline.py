@@ -56,7 +56,8 @@ KIND = "openinference.span.kind"
 STEP_LABELS = {
     "download": ("download from S3", "CHAIN"),
     "classify": ("PyMuPDF: classify pages (text / scanned)", "CHAIN"),
-    "textract": ("AWS Textract: read the scanned pages", "CHAIN"),
+    "textract": ("AWS Textract: read the scanned pages (in parallel with Docling)", "CHAIN"),
+    "docling_part": ("Docling part", "CHAIN"),
     "docling_load": ("load Docling models (cold start)", "CHAIN"),
     "docling_convert": ("Docling convert: PDF -> document (layout, OCR, tables)", "CHAIN"),
     "write_txt": ("save document.txt (readable text)", "CHAIN"),
@@ -321,7 +322,9 @@ def main():
     for i, st in enumerate(timings["steps"], 1):
         label, kind = STEP_LABELS.get(st["step"], (st["step"], "CHAIN"))
         facts = {k: v for k, v in st.items() if k not in ("step", "start", "end")}
-        extra = ", ".join(f"{k} {v}" for k, v in facts.items() if k in ("pdf_type", "route", "pages", "chunks", "ocr", "textract_pages", "error"))
+        extra = ", ".join(f"{k} {v}" for k, v in facts.items() if k in ("pdf_type", "route", "pages", "chunks", "ocr", "textract_pages",
+                                                                  "parts", "parallel", "where", "cold", "reason",
+                                                                  "error"))
         name = f"3.{i} {label}" + (f" ({extra})" if extra else "")
         attrs = {f"step.{k}": v for k, v in facts.items()}
         if st["step"] in outputs:
