@@ -27,6 +27,8 @@ FAILED_PREFIX = ROOT_PREFIX + "failed/"
 # Docling conversion
 DOCLING_ARTIFACTS = _env("DOCLING_ARTIFACTS", "/opt/models")
 LOW_MEMORY = _env("DOCLING_LOW_MEMORY", "true").lower() == "true"
+# OCR on PDF pages (images always get OCR). "false" = text-layer PDFs only; for timing tests
+DOCLING_OCR = _env("DOCLING_OCR", "true").lower() == "true"
 PAGE_WINDOW = int(_env("PAGE_WINDOW", "5"))  # pages converted at a time; 0 = whole document
 RECOVERY_RATIO = float(_env("RECOVERY_RATIO", "0.6"))
 
