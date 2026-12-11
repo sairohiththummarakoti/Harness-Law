@@ -64,10 +64,9 @@ def converter():
         from docling.datamodel.base_models import InputFormat
         from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
 
-        opts = pdf_to_text.build_pipeline_options()
         _converter = DocumentConverter(format_options={
-            InputFormat.PDF: PdfFormatOption(pipeline_options=opts),
-            InputFormat.IMAGE: ImageFormatOption(pipeline_options=opts),
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_to_text.build_pipeline_options()),
+            InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_to_text.build_pipeline_options(do_ocr=True)),
         })
     return _converter
 
@@ -172,7 +171,7 @@ def process(bucket, key, size=None, event_time=None):
         if _converter is None:
             with timer.step("docling_load"):
                 converter()
-        with timer.step("docling_convert") as rec:
+        with timer.step("docling_convert", ocr=settings.DOCLING_OCR) as rec:
             doc = convert(local, info["extension"])
             rec["pages"] = len(getattr(doc, "pages", None) or {})
 
