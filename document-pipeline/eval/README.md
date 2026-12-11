@@ -86,3 +86,12 @@ the portal database: delete those in the portal.
   The trace shows each range as a `Docling part` step (`where here` or `where lambda`).
 - Keep-warm: an EventBridge rule invokes the worker every 5 minutes with `{"warm": 4}`; the worker loads
   the Docling models in 4 containers at once. Settings: `FANOUT=false` turns fan-out off.
+
+## Vector store: S3 Vectors
+
+`VECTOR_STORE` selects where chunks are written (worker) and searched (rag-ask, scripts): `s3vectors`
+(bucket `harnesslaw-evidence-vectors`, index `evidence-chunks`) or `opensearch`. It is a Lambda environment
+variable, so switching back is a configuration change. The eval scripts default to `s3vectors`.
+Backfill all existing documents: `python document-pipeline/eval/s3vectors_trial.py load --user-id all`.
+The keep-warm ping now converts a one-page sample, because Docling loads its models on the first
+conversion, not when the converter is created.

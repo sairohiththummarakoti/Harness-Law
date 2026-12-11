@@ -33,6 +33,7 @@ os.environ.setdefault("AWS_REGION", "us-east-2")
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-2")
 os.environ.setdefault("OPENSEARCH_ENDPOINT", "https://qu0oqn3pe6mqgizgh4qh.aoss.us-east-2.on.aws")
 os.environ.setdefault("EVIDENCE_INDEX", "evidence-chunks")
+os.environ.setdefault("VECTOR_STORE", "s3vectors")       # live store; VECTOR_STORE=opensearch for the old one
 
 import ask_api  # noqa: E402
 import rag_answer  # noqa: E402

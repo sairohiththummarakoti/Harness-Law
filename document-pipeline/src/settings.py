@@ -45,7 +45,7 @@ FANOUT = _env("FANOUT", "true").lower() == "true"
 FANOUT_PAGES = int(_env("FANOUT_PAGES", "5"))           # pages per part
 FANOUT_MAX_PARTS = int(_env("FANOUT_MAX_PARTS", "4"))   # Lambdas converting one PDF at once (= warm pool)
 FANOUT_HEDGE_S = float(_env("FANOUT_HEDGE_S", "10"))    # wait this long for slow copies, then convert here
-WARM_OCR = _env("WARM_OCR", "false").lower() == "true"  # warm-up also loads the OCR models
+WARM_OCR = _env("WARM_OCR", "true").lower() == "true"   # warm-up also loads the OCR models
 PAGE_WINDOW = int(_env("PAGE_WINDOW", "5"))  # pages converted at a time; 0 = whole document
 RECOVERY_RATIO = float(_env("RECOVERY_RATIO", "0.6"))
 
@@ -64,6 +64,10 @@ EMBED_WORKERS = int(_env("EMBED_WORKERS", "8"))  # parallel Bedrock calls per fi
 
 # Portal evidence (harnesslaw-prod-evidence): SQS -> evidence-worker
 EVIDENCE_INDEX = _env("EVIDENCE_INDEX", "evidence-chunks")
+# Vector store for search: "opensearch" (live) or "s3vectors" (trial, see vector_s3.py)
+VECTOR_STORE = _env("VECTOR_STORE", "opensearch")
+S3V_BUCKET = _env("S3V_BUCKET", "harnesslaw-evidence-vectors")
+S3V_INDEX = _env("S3V_INDEX", "evidence-chunks")
 MAX_FILE_MB = float(_env("MAX_FILE_MB", "50"))
 
 # RAG answers: an LLM on Amazon Bedrock (Converse API) writes the answer from retrieved chunks

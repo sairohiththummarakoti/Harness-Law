@@ -12,7 +12,7 @@ Files uploaded through the portal also have a record in the portal's database. D
 portal (it removes the S3 file too) and use this script only for their chunks, or for S3-only uploads.
 
 Safety net: an S3 lifecycle rule deletes objects tagged harness-purge=true after 1 day. That rule
-does not touch OpenSearch, so run this script to remove the chunks.
+does not touch the vector stores, so run this script to remove the chunks (OpenSearch and S3 Vectors).
 """
 import argparse
 import os
@@ -24,6 +24,7 @@ os.environ.setdefault("AWS_REGION", "us-east-2")
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-2")
 os.environ.setdefault("OPENSEARCH_ENDPOINT", "https://qu0oqn3pe6mqgizgh4qh.aoss.us-east-2.on.aws")
 os.environ.setdefault("EVIDENCE_INDEX", "evidence-chunks")
+os.environ.setdefault("VECTOR_STORE", "s3vectors")       # live store; VECTOR_STORE=opensearch for the old one
 
 import boto3  # noqa: E402
 from opensearchpy import helpers  # noqa: E402
@@ -31,6 +32,7 @@ from opensearchpy import helpers  # noqa: E402
 import evidence_paths as paths  # noqa: E402
 import rag_store  # noqa: E402
 import settings  # noqa: E402
+import vector_s3  # noqa: E402
 
 BUCKET = "harnesslaw-prod-evidence"
 s3 = boto3.client("s3", region_name="us-east-2")
@@ -109,6 +111,10 @@ def main():
                                                    "_id": cid} for cid in chunk_ids), raise_on_error=False)
             if errors:
                 print(f"! {len(errors)} chunk deletes failed for {info['file_name']}")
+        try:                                              # S3 Vectors: keys are <file_id>::0000 ...
+            vector_s3.delete_keys([f"{info['file_id']}::{i:04d}" for i in range(max(len(chunk_ids), 1) + 500)])
+        except Exception as e:
+            print(f"! S3 Vectors delete failed for {info['file_name']}: {e}")
         objs = [{"Key": k} for k in derived] + [{"Key": key}]
         for i in range(0, len(objs), 1000):
             s3.delete_objects(Bucket=BUCKET, Delete={"Objects": objs[i:i + 1000], "Quiet": True})
