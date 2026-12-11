@@ -8,7 +8,7 @@ FROM public.ecr.aws/lambda/python:3.12
 RUN pip install --no-cache-dir torch==2.15.0 torchvision --index-url https://download.pytorch.org/whl/cpu \
  && pip install --no-cache-dir \
       docling==2.154.0 docling-core==2.108.0 docling-ibm-models==4.0.5 \
-      tiktoken pdfplumber boto3 "opensearch-py>=2.4,<4" requests
+      tiktoken pdfplumber pymupdf==2.2 boto3 "opensearch-py>=2.4,<4" requests
 
 # Bake Docling's models and the tokenizer into the image: Lambda can only
 # write to /tmp, and nothing should be downloaded at run time.

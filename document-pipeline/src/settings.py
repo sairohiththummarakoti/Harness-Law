@@ -27,8 +27,14 @@ FAILED_PREFIX = ROOT_PREFIX + "failed/"
 # Docling conversion
 DOCLING_ARTIFACTS = _env("DOCLING_ARTIFACTS", "/opt/models")
 LOW_MEMORY = _env("DOCLING_LOW_MEMORY", "true").lower() == "true"
-# OCR on PDF pages (images always get OCR). "false" = text-layer PDFs only; for timing tests
+# OCR on PDF pages (images always get OCR).
+#   OCR_ROUTING=true (default): PyMuPDF classifies each PDF (classify.py): native -> OCR off,
+#                               scanned / hybrid -> OCR on
+#   OCR_ROUTING=false:          every PDF uses DOCLING_OCR (true/false), e.g. for timing tests
+OCR_ROUTING = _env("OCR_ROUTING", "true").lower() == "true"
 DOCLING_OCR = _env("DOCLING_OCR", "true").lower() == "true"
+SCANNED_MIN_CHARS = int(_env("SCANNED_MIN_CHARS", "50"))            # fewer text characters -> not a text page
+SCANNED_MIN_IMAGE_COVER = float(_env("SCANNED_MIN_IMAGE_COVER", "0.5"))  # image share of the page -> scanned
 PAGE_WINDOW = int(_env("PAGE_WINDOW", "5"))  # pages converted at a time; 0 = whole document
 RECOVERY_RATIO = float(_env("RECOVERY_RATIO", "0.6"))
 

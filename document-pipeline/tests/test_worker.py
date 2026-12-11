@@ -47,9 +47,10 @@ class FakeS3:
 def env(monkeypatch):
     fake = FakeS3()
     monkeypatch.setattr(worker, "s3", fake)
-    monkeypatch.setattr(worker, "_converter", object())   # Docling models count as loaded
+    monkeypatch.setattr(worker, "_converters", {True: object(), False: object()})   # models count as loaded
+    monkeypatch.setattr(worker.settings, "OCR_ROUTING", False)   # classify.py is tested in test_classify.py
 
-    def fake_convert(local, ext):
+    def fake_convert(local, ext, ocr=None):
         d = DoclingDocument(name="x")
         d.add_heading("Recommendation letter", level=1)
         d.add_text(label=DocItemLabel.TEXT, text="Dr. Raman judged the 2025 Medical AI Challenge.")
@@ -77,11 +78,12 @@ def test_parse_portal_upload_key():
     info = paths.parse_upload_key(PDF_KEY)
     assert info["user_id"] == USER and info["case"] == "test_eb1" and info["folder_id"] == FOLDER and info["file_id"] == UPLOAD_HASH
     assert info["file_name"] == "Unit1-Pem.pdf" and info["extension"] == "pdf"
-    assert paths.derived_key(info, "chunks.jsonl") == f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/chunks.jsonl"
+    assert paths.derived_key(info, "chunks.jsonl") == f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/chunks.jsonl"
 
 
 @pytest.mark.parametrize("key", [
-    f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/chunks.jsonl",   # our own output
+    f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/chunks.jsonl",   # our own output (old place)
+    f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/chunks.jsonl",   # our own output
     "users/healthcheck/upload-test-1796267994877.txt",              # portal healthcheck
     "cases/abc/whatever.pdf",                                       # other prefix
 ])
@@ -93,7 +95,7 @@ def test_pdf_upload_writes_derived_files_indexes_and_tags(env):
     fake, indexed = env
     out = worker.handler(sqs_event(PDF_KEY), None)
     assert out == {"batchItemFailures": []}
-    folder = f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/"
+    folder = f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/"
     assert set(fake.puts) == {folder + "document.txt", folder + "docling.json", folder + "chunks.jsonl",
                               folder + "timings.json"}
     assert b"Medical AI Challenge" in fake.puts[folder + "document.txt"]
@@ -137,7 +139,7 @@ def test_conversion_error_is_tagged_and_retried(env, monkeypatch):
     out = worker.handler(sqs_event(PDF_KEY), None)
     assert out == {"batchItemFailures": [{"itemIdentifier": "m0"}]}
     assert fake.tags[-1][1]["pipeline-status"] == "failed" and "corrupt file" in fake.tags[-1][1]["pipeline-reason"]
-    assert any(k.endswith(f"derived/upload-{UPLOAD_HASH}/error.json") for k in fake.puts)
+    assert any(k.startswith("derived/") and k.endswith(f"upload-{UPLOAD_HASH}/error.json") for k in fake.puts)
 
 
 def test_search_is_limited_to_allowed_users(monkeypatch):
@@ -169,3 +171,27 @@ def test_purge_tag_is_kept_and_copied_to_derived_files(env):
     assert fake.tags[-1][1] == {"harness-purge": "true", "pipeline-status": "indexed", "chunks": "1"}
     assert fake.put_tagging and set(fake.put_tagging.values()) == {"harness-purge=true"}
     assert len(fake.put_tagging) == 4     # document.txt, docling.json, chunks.jsonl, timings.json
+
+
+@pytest.mark.parametrize("pdf_type,ocr", [("native", False), ("scanned", True), ("hybrid", True)])
+def test_pdfs_are_routed_by_type(env, monkeypatch, pdf_type, ocr):
+    import classify
+    fake, _ = env
+    monkeypatch.setattr(worker.settings, "OCR_ROUTING", True)
+    monkeypatch.setattr(classify, "classify_pdf", lambda path: {"pdf_type": pdf_type, "text_pages": 1,
+                                                                "scanned_pages": 0, "empty_pages": 0,
+                                                                "scanned_page_numbers": []})
+    seen = {}
+    monkeypatch.setattr(worker, "convert", lambda local, ext, o=None: seen.setdefault("ocr", o) is None or _doc())
+    worker.handler(sqs_event(PDF_KEY), None)
+    assert seen["ocr"] is ocr
+    folder = f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/"
+    steps = json.loads(fake.puts[folder + "timings.json"])["steps"]
+    assert steps[1]["step"] == "classify" and steps[1]["pdf_type"] == pdf_type
+    assert [s for s in steps if s["step"] == "docling_convert"][0]["ocr"] is ocr
+
+
+def _doc():
+    d = DoclingDocument(name="x")
+    d.add_text(label=DocItemLabel.TEXT, text="Dr. Raman judged the 2025 Medical AI Challenge.")
+    return d

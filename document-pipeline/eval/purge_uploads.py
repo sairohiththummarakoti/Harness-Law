@@ -58,10 +58,10 @@ def select(args):
 
 
 def derived_keys(info):
-    prefix = paths.derived_key(info, "")
     out = []
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
-        out += [o["Key"] for o in page.get("Contents", [])]
+    for prefix in (paths.derived_key(info, ""), paths.legacy_derived_key(info, "")):
+        for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix):
+            out += [o["Key"] for o in page.get("Contents", [])]
     return out
 
 
