@@ -35,6 +35,11 @@ OCR_ROUTING = _env("OCR_ROUTING", "true").lower() == "true"
 DOCLING_OCR = _env("DOCLING_OCR", "true").lower() == "true"
 SCANNED_MIN_CHARS = int(_env("SCANNED_MIN_CHARS", "50"))            # fewer text characters -> not a text page
 SCANNED_MIN_IMAGE_COVER = float(_env("SCANNED_MIN_IMAGE_COVER", "0.5"))  # image share of the page -> scanned
+# Hybrid PDFs: "textract" = Textract reads the scanned pages, Docling (OCR off) the text pages;
+# "docling" = Docling with OCR on for the whole PDF. Textract errors fall back to "docling".
+HYBRID_ROUTE = _env("HYBRID_ROUTE", "textract")
+TEXTRACT_DPI = int(_env("TEXTRACT_DPI", "200"))          # scanned page rendered at this resolution
+TEXTRACT_PARALLEL = int(_env("TEXTRACT_PARALLEL", "4"))  # pages sent to Textract at the same time
 PAGE_WINDOW = int(_env("PAGE_WINDOW", "5"))  # pages converted at a time; 0 = whole document
 RECOVERY_RATIO = float(_env("RECOVERY_RATIO", "0.6"))
 

@@ -7,7 +7,8 @@ PyMuPDF reads each page's text layer and image coverage (milliseconds per page, 
 
   native   no scanned pages               -> Docling with OCR off
   scanned  no text pages, >= 1 scanned    -> Docling with OCR on
-  hybrid   both                           -> AWS Textract (planned; Docling with OCR on until then)
+  hybrid   both                           -> AWS Textract for the scanned pages, Docling (OCR off) for
+                                            the rest (textract_pages.py); HYBRID_ROUTE=docling -> OCR on
 
 Licence note: PyMuPDF is AGPL-3.0 (commercial licence from Artifex). Only this module uses it, so it
 can be swapped for pypdfium2 (permissive) without touching the rest of the pipeline.
@@ -52,14 +53,15 @@ def classify_pdf(path):
     else:
         pdf_type = "hybrid"
     return {"pdf_type": pdf_type, "text_pages": counts["text"], "scanned_pages": counts["scanned"],
-            "empty_pages": counts["empty"], "scanned_page_numbers": scanned_pages[:50]}
+            "empty_pages": counts["empty"], "scanned_page_numbers": scanned_pages}
 
 
 def ocr_for(pdf_type):
-    """Docling OCR setting for a PDF type. Hybrid keeps OCR on until the Textract route exists."""
+    """Docling OCR setting for a PDF type (hybrid: for the whole PDF when Textract is not used)."""
     return pdf_type != "native"
 
 
 def route_for(pdf_type):
-    """Route name shown in the trace. Hybrid goes to Textract once that route is built."""
-    return {"native": "docling-ocr-off", "scanned": "docling-ocr-on", "hybrid": "docling-ocr-on (textract pending)"}[pdf_type]
+    """Route name shown in the trace."""
+    hybrid = "textract + docling-ocr-off" if settings.HYBRID_ROUTE == "textract" else "docling-ocr-on"
+    return {"native": "docling-ocr-off", "scanned": "docling-ocr-on", "hybrid": hybrid}[pdf_type]

@@ -178,6 +178,7 @@ def test_pdfs_are_routed_by_type(env, monkeypatch, pdf_type, ocr):
     import classify
     fake, _ = env
     monkeypatch.setattr(worker.settings, "OCR_ROUTING", True)
+    monkeypatch.setattr(worker.settings, "HYBRID_ROUTE", "docling")      # Textract route: test_textract.py
     monkeypatch.setattr(classify, "classify_pdf", lambda path: {"pdf_type": pdf_type, "text_pages": 1,
                                                                 "scanned_pages": 0, "empty_pages": 0,
                                                                 "scanned_page_numbers": []})

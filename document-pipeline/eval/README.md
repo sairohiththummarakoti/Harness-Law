@@ -71,3 +71,8 @@ the portal database: delete those in the portal.
   (then `DOCLING_OCR` applies to every PDF).
 - Derived files now go to `derived/users/.../upload-<hash>/` instead of `users/.../derived/...`, so the
   worker's own outputs no longer trigger the S3 → SQS notification on `users/`. The scripts read both places.
+- Hybrid PDFs (`HYBRID_ROUTE=textract`, default): PyMuPDF renders only the scanned pages (200 dpi) and
+  Textract AnalyzeDocument (LAYOUT) reads them, one page per call, 4 at a time; Docling with OCR off reads
+  the text pages; the parts are joined in page order. Shown as step `textract`. If Textract fails (e.g. no
+  permission) the worker logs it and uses Docling with OCR on for the whole PDF. Billed per scanned page.
+  The worker role needs `textract:AnalyzeDocument`.

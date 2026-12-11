@@ -71,6 +71,43 @@ def converter(ocr=None):
     return _converters[ocr]
 
 
+def convert_hybrid(local_path, scanned_docs):
+    """Hybrid PDF: Docling (OCR off) for the runs of text pages, Textract pages in between, in page order."""
+    import textract_pages
+    import windows
+    from docling_core.types.doc import DoclingDocument
+
+    conv = converter(False)
+    by_page = {min(d.pages): d for d in scanned_docs}       # one Textract document per scanned page
+    parts = []
+    for kind, first, last in textract_pages.runs(windows.page_count(local_path), list(by_page)):
+        if kind == "scanned":
+            parts += [by_page[p] for p in range(first, last + 1)]
+        else:
+            parts += windows.convert_pages_in_windows(
+                lambda p, r: conv.convert(p, page_range=r).document, local_path, first, last, settings.PAGE_WINDOW)
+    return parts[0] if len(parts) == 1 else DoclingDocument.concatenate(parts)
+
+
+def convert_with_textract(local_path, scanned_pages, name, timer):
+    """Textract for the scanned pages + Docling (OCR off) for the text pages. None if Textract fails."""
+    import textract_pages
+    try:
+        with timer.step("textract", pages=len(scanned_pages), dpi=settings.TEXTRACT_DPI):
+            scanned_docs = textract_pages.scanned_pages_documents(local_path, scanned_pages, name)
+    except Exception as e:                                   # access, throttling, unsupported page...
+        log.warning("Textract failed for %s, using Docling OCR for the whole PDF: %s", name, e)
+        timer.steps[-1]["error"] = str(e)[:300]
+        return None
+    if False not in _converters:
+        with timer.step("docling_load", ocr=False):
+            converter(False)
+    with timer.step("docling_convert", ocr=False, textract_pages=len(scanned_pages)) as rec:
+        doc = convert_hybrid(local_path, scanned_docs)
+        rec["pages"] = len(getattr(doc, "pages", None) or {})
+    return doc
+
+
 def convert(local_path, extension, ocr=None):
     """DoclingDocument for any supported file. PDFs go page-window by page-window."""
     import recovery
@@ -168,19 +205,23 @@ def process(bucket, key, size=None, event_time=None):
             s3.download_file(bucket, key, local)
         # derived files of a test upload are purged together with it
         derived_tags = f"{PURGE_TAG}=true" if current_tags(bucket, key).get(PURGE_TAG) == "true" else None
-        ocr, pdf_class = settings.DOCLING_OCR, None
+        ocr, pdf_class, doc = settings.DOCLING_OCR, None, None
         if info["extension"] == "pdf" and settings.OCR_ROUTING:
             with timer.step("classify") as rec:
                 import classify
                 pdf_class = classify.classify_pdf(local)
                 ocr = classify.ocr_for(pdf_class["pdf_type"])
                 rec.update(pdf_class, route=classify.route_for(pdf_class["pdf_type"]))
-        if ocr not in _converters:
-            with timer.step("docling_load", ocr=ocr):
-                converter(ocr)
-        with timer.step("docling_convert", ocr=ocr) as rec:
-            doc = convert(local, info["extension"], ocr)
-            rec["pages"] = len(getattr(doc, "pages", None) or {})
+                rec["scanned_page_numbers"] = pdf_class["scanned_page_numbers"][:50]
+        if pdf_class and pdf_class["pdf_type"] == "hybrid" and settings.HYBRID_ROUTE == "textract":
+            doc = convert_with_textract(local, pdf_class["scanned_page_numbers"], info["file_name"], timer)
+        if doc is None:
+            if ocr not in _converters:
+                with timer.step("docling_load", ocr=ocr):
+                    converter(ocr)
+            with timer.step("docling_convert", ocr=ocr) as rec:
+                doc = convert(local, info["extension"], ocr)
+                rec["pages"] = len(getattr(doc, "pages", None) or {})
 
         with timer.step("write_txt") as rec:
             text = doc.export_to_markdown().encode("utf-8")
