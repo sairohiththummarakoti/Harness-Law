@@ -40,6 +40,11 @@ SCANNED_MIN_IMAGE_COVER = float(_env("SCANNED_MIN_IMAGE_COVER", "0.5"))  # image
 HYBRID_ROUTE = _env("HYBRID_ROUTE", "textract")
 TEXTRACT_DPI = int(_env("TEXTRACT_DPI", "200"))          # scanned page rendered at this resolution
 TEXTRACT_PARALLEL = int(_env("TEXTRACT_PARALLEL", "4"))  # pages sent to Textract at the same time
+# Parallel conversion (parallel_convert.py): Docling page ranges on copies of the worker at the same time
+FANOUT = _env("FANOUT", "true").lower() == "true"
+FANOUT_PAGES = int(_env("FANOUT_PAGES", "5"))           # pages per range
+FANOUT_HEDGE_S = float(_env("FANOUT_HEDGE_S", "10"))    # wait this long for slow copies, then convert here
+WARM_OCR = _env("WARM_OCR", "false").lower() == "true"  # warm-up also loads the OCR models
 PAGE_WINDOW = int(_env("PAGE_WINDOW", "5"))  # pages converted at a time; 0 = whole document
 RECOVERY_RATIO = float(_env("RECOVERY_RATIO", "0.6"))
 

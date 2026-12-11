@@ -76,3 +76,13 @@ the portal database: delete those in the portal.
   the text pages; the parts are joined in page order. Shown as step `textract`. If Textract fails (e.g. no
   permission) the worker logs it and uses Docling with OCR on for the whole PDF. Billed per scanned page.
   The worker role needs `textract:AnalyzeDocument`.
+
+## Parallel conversion and keep-warm
+
+- `src/parallel_convert.py`: the worker splits a PDF into Docling ranges of `FANOUT_PAGES` (5) pages,
+  converts the first range itself and sends the others to copies of the worker (synchronous Lambda
+  invokes) at the same time; Textract reads a hybrid PDF's scanned pages in parallel. A copy that fails
+  or is still running `FANOUT_HEDGE_S` (10 s) after the worker's own work is converted locally instead.
+  The trace shows each range as a `Docling part` step (`where here` or `where lambda`).
+- Keep-warm: an EventBridge rule invokes the worker every 5 minutes with `{"warm": 4}`; the worker loads
+  the Docling models in 4 containers at once. Settings: `FANOUT=false` turns fan-out off.

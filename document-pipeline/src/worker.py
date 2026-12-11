@@ -71,40 +71,121 @@ def converter(ocr=None):
     return _converters[ocr]
 
 
-def convert_hybrid(local_path, scanned_docs):
-    """Hybrid PDF: Docling (OCR off) for the runs of text pages, Textract pages in between, in page order."""
-    import textract_pages
-    import windows
+_lambda = None
+
+
+def lambda_client():
+    global _lambda
+    if _lambda is None:
+        from botocore.config import Config
+        _lambda = boto3.client("lambda", config=Config(read_timeout=900, connect_timeout=10,
+                                                       retries={"max_attempts": 0}))
+    return _lambda
+
+
+def convert_remote(bucket, key, first, last, ocr):
+    """Pages first..last converted by a copy of this worker. Returns (DoclingDocument, facts)."""
     from docling_core.types.doc import DoclingDocument
 
-    conv = converter(False)
-    by_page = {min(d.pages): d for d in scanned_docs}       # one Textract document per scanned page
-    parts = []
-    for kind, first, last in textract_pages.runs(windows.page_count(local_path), list(by_page)):
-        if kind == "scanned":
-            parts += [by_page[p] for p in range(first, last + 1)]
-        else:
-            parts += windows.convert_pages_in_windows(
-                lambda p, r: conv.convert(p, page_range=r).document, local_path, first, last, settings.PAGE_WINDOW)
-    return parts[0] if len(parts) == 1 else DoclingDocument.concatenate(parts)
+    resp = lambda_client().invoke(
+        FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="RequestResponse",
+        Payload=json.dumps({"convert_pages": {"bucket": bucket, "key": key, "first": first, "last": last,
+                                              "ocr": ocr}}).encode())
+    body = json.loads(resp["Payload"].read() or b"{}")
+    if resp.get("FunctionError") or "error" in body:
+        raise RuntimeError(body.get("error") or body.get("errorMessage") or "remote conversion failed")
+    if "part_key" in body:                                    # large part: passed through S3
+        raw = s3.get_object(Bucket=bucket, Key=body["part_key"])["Body"].read()
+        try:
+            s3.delete_object(Bucket=bucket, Key=body["part_key"])
+        except Exception:
+            pass
+        data = json.loads(raw)
+    else:
+        data = body["doc"]
+    facts = {k: body[k] for k in ("seconds", "load_seconds", "cold") if k in body}
+    return DoclingDocument.model_validate(data), facts
 
 
-def convert_with_textract(local_path, scanned_pages, name, timer):
-    """Textract for the scanned pages + Docling (OCR off) for the text pages. None if Textract fails."""
-    import textract_pages
+def handle_convert_pages(req):
+    """Runs in a copy of the worker: convert one page range and return it (inline, or via S3 if large)."""
+    global _cold
+    started, cold = time.time(), _cold
+    _cold = False
+    info = paths.parse_upload_key(req["key"])
+    local = os.path.join("/tmp", f"{info['file_id']}.{info['extension']}")
     try:
-        with timer.step("textract", pages=len(scanned_pages), dpi=settings.TEXTRACT_DPI):
-            scanned_docs = textract_pages.scanned_pages_documents(local_path, scanned_pages, name)
-    except Exception as e:                                   # access, throttling, unsupported page...
-        log.warning("Textract failed for %s, using Docling OCR for the whole PDF: %s", name, e)
-        timer.steps[-1]["error"] = str(e)[:300]
-        return None
-    if False not in _converters:
-        with timer.step("docling_load", ocr=False):
-            converter(False)
-    with timer.step("docling_convert", ocr=False, textract_pages=len(scanned_pages)) as rec:
-        doc = convert_hybrid(local_path, scanned_docs)
-        rec["pages"] = len(getattr(doc, "pages", None) or {})
+        if not os.path.exists(local):
+            s3.download_file(req["bucket"], req["key"], local)
+        load_seconds = 0.0
+        if req["ocr"] not in _converters:
+            t = time.time()
+            converter(req["ocr"])
+            load_seconds = time.time() - t
+        doc = converter(req["ocr"]).convert(local, page_range=(req["first"], req["last"])).document
+        body = json.dumps(doc.export_to_dict(), ensure_ascii=False)
+        out = {"seconds": round(time.time() - started, 2), "load_seconds": round(load_seconds, 2), "cold": cold}
+        if len(body) < 5_000_000:                             # synchronous Lambda responses are limited to 6 MB
+            out["doc"] = json.loads(body)
+        else:
+            out["part_key"] = paths.derived_key(info, f"parts/{req['first']:04d}-{req['last']:04d}.json")
+            put(req["bucket"], out["part_key"], body.encode("utf-8"), "application/json")
+        return out
+    except Exception as e:
+        log.exception("convert_pages failed for %s pages %s-%s", req.get("key"), req.get("first"), req.get("last"))
+        return {"error": f"{type(e).__name__}: {e}"[:500]}
+
+
+def handle_warm(event):
+    """Keep-warm ping: load the Docling models in this container and, for warm=N, in N-1 more at once."""
+    global _cold
+    n, started = int(event.get("warm") or 1), time.time()
+    futures = []
+    if n > 1 and not event.get("child"):
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(max_workers=n - 1)
+        payload = json.dumps({"warm": 1, "child": True, "hold": event.get("hold", 2)}).encode()
+        futures = [pool.submit(lambda_client().invoke, FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"],
+                               InvocationType="RequestResponse", Payload=payload) for _ in range(n - 1)]
+    converter(False)
+    if settings.WARM_OCR:
+        converter(True)
+    _cold = False
+    if event.get("child"):
+        time.sleep(float(event.get("hold", 2)))               # overlap with the others -> separate containers
+    for f in futures:
+        try:
+            f.result()
+        except Exception as e:
+            log.warning("warm-up copy failed: %s", e)
+    return {"warm": n, "seconds": round(time.time() - started, 2)}
+
+
+def convert_pdf(bucket, key, local, info, pdf_class, timer):
+    """Native / scanned / hybrid PDF, page ranges in parallel (parallel_convert.py)."""
+    import parallel_convert
+    import recovery
+    import textract_pages
+    import windows
+
+    pdf_type = pdf_class["pdf_type"]
+    the_plan = parallel_convert.plan(windows.page_count(local), pdf_type, pdf_class["scanned_page_numbers"],
+                                     textract=settings.HYBRID_ROUTE == "textract")
+    for ocr in sorted({o for _, _, o in the_plan["ranges"]}):
+        if ocr not in _converters:
+            with timer.step("docling_load", ocr=ocr):
+                converter(ocr)
+    parts, stats = parallel_convert.run(
+        the_plan,
+        convert_local=lambda a, b, o: converter(o).convert(local, page_range=(a, b)).document,
+        convert_remote=lambda a, b, o: convert_remote(bucket, key, a, b, o),
+        read_textract=lambda pages: textract_pages.scanned_pages_documents(local, pages, info["file_name"]),
+        timer=timer, fanout=settings.FANOUT and bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME")))
+    if stats["remote_hedged"] or stats["remote_failed"] or stats["textract_failed"]:
+        log.warning("Parallel conversion fallbacks for %s: %s", info["file_name"], stats)
+    doc = parallel_convert.join(parts)
+    if pdf_type != "hybrid" and recovery.needs_recovery(doc, local, settings.RECOVERY_RATIO):
+        recovery.append_recovered_content(doc, local)
     return doc
 
 
@@ -213,9 +294,9 @@ def process(bucket, key, size=None, event_time=None):
                 ocr = classify.ocr_for(pdf_class["pdf_type"])
                 rec.update(pdf_class, route=classify.route_for(pdf_class["pdf_type"]))
                 rec["scanned_page_numbers"] = pdf_class["scanned_page_numbers"][:50]
-        if pdf_class and pdf_class["pdf_type"] == "hybrid" and settings.HYBRID_ROUTE == "textract":
-            doc = convert_with_textract(local, pdf_class["scanned_page_numbers"], info["file_name"], timer)
-        if doc is None:
+        if pdf_class:
+            doc = convert_pdf(bucket, key, local, info, pdf_class, timer)
+        else:
             if ocr not in _converters:
                 with timer.step("docling_load", ocr=ocr):
                     converter(ocr)
@@ -271,6 +352,10 @@ def process(bucket, key, size=None, event_time=None):
 
 
 def handler(event, context):
+    if "convert_pages" in event:          # a copy of the worker converting one page range
+        return handle_convert_pages(event["convert_pages"])
+    if "warm" in event:                   # scheduled keep-warm ping
+        return handle_warm(event)
     failures, results = [], []
     for message_id, rec in s3_records(event):
         bucket = rec["s3"]["bucket"]["name"]

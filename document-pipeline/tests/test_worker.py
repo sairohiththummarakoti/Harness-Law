@@ -173,23 +173,25 @@ def test_purge_tag_is_kept_and_copied_to_derived_files(env):
     assert len(fake.put_tagging) == 4     # document.txt, docling.json, chunks.jsonl, timings.json
 
 
-@pytest.mark.parametrize("pdf_type,ocr", [("native", False), ("scanned", True), ("hybrid", True)])
-def test_pdfs_are_routed_by_type(env, monkeypatch, pdf_type, ocr):
+@pytest.mark.parametrize("pdf_type", ["native", "scanned", "hybrid"])
+def test_pdfs_are_classified_then_converted(env, monkeypatch, pdf_type):
     import classify
     fake, _ = env
     monkeypatch.setattr(worker.settings, "OCR_ROUTING", True)
-    monkeypatch.setattr(worker.settings, "HYBRID_ROUTE", "docling")      # Textract route: test_textract.py
     monkeypatch.setattr(classify, "classify_pdf", lambda path: {"pdf_type": pdf_type, "text_pages": 1,
                                                                 "scanned_pages": 0, "empty_pages": 0,
                                                                 "scanned_page_numbers": []})
     seen = {}
-    monkeypatch.setattr(worker, "convert", lambda local, ext, o=None: seen.setdefault("ocr", o) is None or _doc())
+
+    def fake_convert_pdf(bucket, key, local, info, pdf_class, timer):
+        seen["type"] = pdf_class["pdf_type"]
+        return _doc()
+    monkeypatch.setattr(worker, "convert_pdf", fake_convert_pdf)
     worker.handler(sqs_event(PDF_KEY), None)
-    assert seen["ocr"] is ocr
+    assert seen["type"] == pdf_type
     folder = f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/"
     steps = json.loads(fake.puts[folder + "timings.json"])["steps"]
     assert steps[1]["step"] == "classify" and steps[1]["pdf_type"] == pdf_type
-    assert [s for s in steps if s["step"] == "docling_convert"][0]["ocr"] is ocr
 
 
 def _doc():
