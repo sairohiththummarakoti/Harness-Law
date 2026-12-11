@@ -30,6 +30,8 @@ def test_plan_groups_pages_into_at_most_max_parts():
     assert [g["ranges"] for g in pc.plan(100, "native", [], size=5, max_parts=4)["groups"]] == \
         [[(1, 25)], [(26, 50)], [(51, 75)], [(76, 100)]]
     assert pc.plan(7, "scanned", list(range(1, 8)), size=5)["groups"][0]["ocr"] is True
+    scanned = pc.plan(4, "scanned", [1, 2, 3, 4], max_parts=4)["groups"]          # OCR: one page per part
+    assert [g["ranges"] for g in scanned] == [[(1, 1)], [(2, 2)], [(3, 3)], [(4, 4)]] and scanned[0]["ocr"]
     hybrid = pc.plan(20, "hybrid", [5, 6, 8, 11, 13, 18], size=5, max_parts=4)
     assert [g["ranges"] for g in hybrid["groups"]] == [[(1, 4), (7, 7)], [(9, 10), (12, 12), (14, 15)],
                                                        [(16, 17), (19, 20)]]
@@ -122,3 +124,12 @@ def test_warm_ping_loads_models(monkeypatch):
     monkeypatch.setattr(worker, "converter", lambda ocr=None: loaded.append(ocr))
     monkeypatch.setattr(worker.settings, "WARM_OCR", True)
     assert worker.handler({"warm": 1}, None)["warm"] == 1 and loaded == [False, True]
+
+
+def test_scanned_pdfs_can_go_to_textract(monkeypatch):
+    monkeypatch.setattr(pc.settings, "SCANNED_ROUTE", "textract")
+    the_plan = pc.plan(4, "scanned", [1, 2, 3, 4])
+    assert the_plan == {"groups": [], "textract_pages": [1, 2, 3, 4]}
+    d, stats, local_calls, _ = run(the_plan)
+    assert local_calls == [] and [p for p, _ in pages_and_sources(d)] == [1, 2, 3, 4]
+    assert {s for _, s in pages_and_sources(d)} == {"textract"}

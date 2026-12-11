@@ -213,7 +213,7 @@ def convert_pdf(bucket, key, local, info, pdf_class, timer):
     if stats["remote_hedged"] or stats["remote_failed"] or stats["textract_failed"]:
         log.warning("Parallel conversion fallbacks for %s: %s", info["file_name"], stats)
     doc = parallel_convert.join(parts)
-    if pdf_type != "hybrid" and recovery.needs_recovery(doc, local, settings.RECOVERY_RATIO):
+    if pdf_type == "native" and recovery.needs_recovery(doc, local, settings.RECOVERY_RATIO):
         recovery.append_recovered_content(doc, local)
     return doc
 
