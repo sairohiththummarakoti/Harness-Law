@@ -83,13 +83,19 @@ def lambda_client():
     return _lambda
 
 
-def convert_remote(bucket, key, first, last, ocr):
-    """Pages first..last converted by a copy of this worker. Returns (DoclingDocument, facts)."""
+def convert_ranges(local, ranges, ocr):
+    """{first_page: DoclingDocument} for each page range, converted in this Lambda."""
+    conv = converter(ocr)
+    return {a: conv.convert(local, page_range=(a, b)).document for a, b in ranges}
+
+
+def convert_remote(bucket, key, ranges, ocr):
+    """Page ranges converted by a copy of this worker. Returns ({first_page: DoclingDocument}, facts)."""
     from docling_core.types.doc import DoclingDocument
 
     resp = lambda_client().invoke(
         FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="RequestResponse",
-        Payload=json.dumps({"convert_pages": {"bucket": bucket, "key": key, "first": first, "last": last,
+        Payload=json.dumps({"convert_pages": {"bucket": bucket, "key": key, "ranges": [list(r) for r in ranges],
                                               "ocr": ocr}}).encode())
     body = json.loads(resp["Payload"].read() or b"{}")
     if resp.get("FunctionError") or "error" in body:
@@ -100,15 +106,15 @@ def convert_remote(bucket, key, first, last, ocr):
             s3.delete_object(Bucket=bucket, Key=body["part_key"])
         except Exception:
             pass
-        data = json.loads(raw)
+        docs = json.loads(raw)
     else:
-        data = body["doc"]
+        docs = body["docs"]
     facts = {k: body[k] for k in ("seconds", "load_seconds", "cold") if k in body}
-    return DoclingDocument.model_validate(data), facts
+    return {int(first): DoclingDocument.model_validate(d) for first, d in docs.items()}, facts
 
 
 def handle_convert_pages(req):
-    """Runs in a copy of the worker: convert one page range and return it (inline, or via S3 if large)."""
+    """Runs in a copy of the worker: convert page ranges and return them (inline, or via S3 if large)."""
     global _cold
     started, cold = time.time(), _cold
     _cold = False
@@ -122,17 +128,18 @@ def handle_convert_pages(req):
             t = time.time()
             converter(req["ocr"])
             load_seconds = time.time() - t
-        doc = converter(req["ocr"]).convert(local, page_range=(req["first"], req["last"])).document
-        body = json.dumps(doc.export_to_dict(), ensure_ascii=False)
+        docs = convert_ranges(local, [tuple(r) for r in req["ranges"]], req["ocr"])
+        body = json.dumps({str(a): d.export_to_dict() for a, d in docs.items()}, ensure_ascii=False)
         out = {"seconds": round(time.time() - started, 2), "load_seconds": round(load_seconds, 2), "cold": cold}
         if len(body) < 5_000_000:                             # synchronous Lambda responses are limited to 6 MB
-            out["doc"] = json.loads(body)
+            out["docs"] = json.loads(body)
         else:
-            out["part_key"] = paths.derived_key(info, f"parts/{req['first']:04d}-{req['last']:04d}.json")
+            first = req["ranges"][0][0]
+            out["part_key"] = paths.derived_key(info, f"parts/{first:04d}-{time.time_ns()}.json")
             put(req["bucket"], out["part_key"], body.encode("utf-8"), "application/json")
         return out
     except Exception as e:
-        log.exception("convert_pages failed for %s pages %s-%s", req.get("key"), req.get("first"), req.get("last"))
+        log.exception("convert_pages failed for %s ranges %s", req.get("key"), req.get("ranges"))
         return {"error": f"{type(e).__name__}: {e}"[:500]}
 
 
@@ -171,14 +178,14 @@ def convert_pdf(bucket, key, local, info, pdf_class, timer):
     pdf_type = pdf_class["pdf_type"]
     the_plan = parallel_convert.plan(windows.page_count(local), pdf_type, pdf_class["scanned_page_numbers"],
                                      textract=settings.HYBRID_ROUTE == "textract")
-    for ocr in sorted({o for _, _, o in the_plan["ranges"]}):
+    for ocr in sorted({g["ocr"] for g in the_plan["groups"]}):
         if ocr not in _converters:
             with timer.step("docling_load", ocr=ocr):
                 converter(ocr)
     parts, stats = parallel_convert.run(
         the_plan,
-        convert_local=lambda a, b, o: converter(o).convert(local, page_range=(a, b)).document,
-        convert_remote=lambda a, b, o: convert_remote(bucket, key, a, b, o),
+        convert_local=lambda ranges, o: convert_ranges(local, ranges, o),
+        convert_remote=lambda ranges, o: convert_remote(bucket, key, ranges, o),
         read_textract=lambda pages: textract_pages.scanned_pages_documents(local, pages, info["file_name"]),
         timer=timer, fanout=settings.FANOUT and bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME")))
     if stats["remote_hedged"] or stats["remote_failed"] or stats["textract_failed"]:

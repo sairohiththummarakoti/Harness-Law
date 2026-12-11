@@ -24,21 +24,29 @@ def doc(first, last, tag="docling"):
     return d
 
 
-def test_plan_native_scanned_hybrid():
-    assert pc.plan(12, "native", [], size=5)["ranges"] == [(1, 5, False), (6, 10, False), (11, 12, False)]
-    assert pc.plan(7, "scanned", [1, 2, 3, 4, 5, 6, 7], size=5)["ranges"] == [(1, 5, True), (6, 7, True)]
-    hybrid = pc.plan(12, "hybrid", [5, 6], size=5)
-    assert hybrid == {"ranges": [(1, 4, False), (7, 11, False), (12, 12, False)], "textract_pages": [5, 6]}
-    assert pc.plan(4, "hybrid", [2], textract=False, size=5)["ranges"] == [(1, 4, True)]
+def test_plan_groups_pages_into_at_most_max_parts():
+    native = pc.plan(12, "native", [], size=5, max_parts=4)["groups"]
+    assert [g["ranges"] for g in native] == [[(1, 4)], [(5, 8)], [(9, 12)]] and not native[0]["ocr"]
+    assert [g["ranges"] for g in pc.plan(100, "native", [], size=5, max_parts=4)["groups"]] == \
+        [[(1, 25)], [(26, 50)], [(51, 75)], [(76, 100)]]
+    assert pc.plan(7, "scanned", list(range(1, 8)), size=5)["groups"][0]["ocr"] is True
+    hybrid = pc.plan(20, "hybrid", [5, 6, 8, 11, 13, 18], size=5, max_parts=4)
+    assert [g["ranges"] for g in hybrid["groups"]] == [[(1, 4), (7, 7)], [(9, 10), (12, 12), (14, 15)],
+                                                       [(16, 17), (19, 20)]]
+    assert hybrid["textract_pages"] == [5, 6, 8, 11, 13, 18]
+    assert [g["ranges"] for g in pc.plan(4, "hybrid", [2], textract=False, size=5)["groups"]] == [[(1, 4)]]
 
 
 def run(the_plan, remote=None, textract=None, hedge_s=5):
     timer, local_calls = worker.StepTimer(), []
 
-    def local(a, b, o):
-        local_calls.append((a, b, o))
-        return doc(a, b, "here")
-    parts, stats = pc.run(the_plan, local, remote or (lambda a, b, o: (doc(a, b, "copy"), {"seconds": 1.0})),
+    def local(ranges, o):
+        local_calls.append((tuple(ranges), o))
+        return {a: doc(a, b, "here") for a, b in ranges}
+
+    def default_remote(ranges, o):
+        return {a: doc(a, b, "copy") for a, b in ranges}, {"seconds": 1.0}
+    parts, stats = pc.run(the_plan, local, remote or default_remote,
                           textract or (lambda pages: [doc(p, p, "textract") for p in pages]), timer, hedge_s=hedge_s)
     return pc.join(parts), stats, local_calls, timer
 
@@ -47,30 +55,32 @@ def pages_and_sources(d):
     return [(t.prov[0].page_no, t.text.split()[0]) for t in d.texts]
 
 
-def test_ranges_run_on_copies_and_join_in_page_order():
-    d, stats, local_calls, timer = run(pc.plan(12, "hybrid", [5, 6], size=5))
-    assert pages_and_sources(d) == [(1, "here"), (2, "here"), (3, "here"), (4, "here"), (5, "textract"),
-                                    (6, "textract")] + [(p, "copy") for p in range(7, 13)]
-    assert local_calls == [(1, 4, False)] and stats["remote_ok"] == 2
+def test_parts_run_on_copies_and_join_in_page_order():
+    d, stats, local_calls, timer = run(pc.plan(20, "hybrid", [5, 6, 8, 11, 13, 18], size=5, max_parts=4))
+    got = pages_and_sources(d)
+    assert [p for p, _ in got] == list(range(1, 21))
+    assert {p for p, s in got if s == "textract"} == {5, 6, 8, 11, 13, 18}
+    assert {p for p, s in got if s == "here"} == {1, 2, 3, 4, 7}
+    assert local_calls == [(((1, 4), (7, 7)), False)] and stats["remote_ok"] == 2
     names = [s["step"] for s in timer.steps]
     assert "textract" in names and names.count("docling_part") == 3 and "docling_convert" in names
 
 
 def test_failed_copy_is_converted_here():
-    def remote(a, b, o):
+    def remote(ranges, o):
         raise RuntimeError("Lambda throttled")
     d, stats, local_calls, _ = run(pc.plan(10, "native", [], size=5), remote=remote)
-    assert stats["remote_failed"] == 1 and local_calls == [(1, 5, False), (6, 10, False)]
+    assert stats["remote_failed"] == 1 and local_calls == [(((1, 5),), False), (((6, 10),), False)]
     assert [p for p, _ in pages_and_sources(d)] == list(range(1, 11))
 
 
 def test_slow_copy_is_converted_here_after_the_hedge_time():
-    def remote(a, b, o):
+    def remote(ranges, o):
         time.sleep(1.5)                       # e.g. a cold container
-        return doc(a, b, "copy"), {}
+        return {a: doc(a, b, "copy") for a, b in ranges}, {}
     started = time.time()
     d, stats, local_calls, _ = run(pc.plan(10, "native", [], size=5), remote=remote, hedge_s=0.2)
-    assert stats["remote_hedged"] == 1 and (6, 10, False) in local_calls
+    assert stats["remote_hedged"] == 1 and (((6, 10),), False) in local_calls
     assert time.time() - started < 1.4       # did not wait for the slow copy
     assert {s for _, s in pages_and_sources(d)} == {"here"}
 
@@ -79,7 +89,7 @@ def test_textract_failure_ocrs_those_pages_with_docling():
     def textract(pages):
         raise RuntimeError("AccessDenied")
     d, stats, local_calls, timer = run(pc.plan(6, "hybrid", [3, 4], size=5), textract=textract)
-    assert stats["textract_failed"] and (3, 4, True) in local_calls
+    assert stats["textract_failed"] and (((3, 4),), True) in local_calls
     assert [p for p, _ in pages_and_sources(d)] == list(range(1, 7))
     assert any(s["step"] == "textract" and "AccessDenied" in s.get("error", "") for s in timer.steps)
 
@@ -101,8 +111,9 @@ def test_remote_round_trip_through_the_worker_handler(monkeypatch, tmp_path):
     monkeypatch.setattr(worker, "_converters", {False: FakeConverter()})
     monkeypatch.setattr(worker, "_lambda", FakeLambda())
     monkeypatch.setattr(worker.os.path, "exists", lambda p: True)       # PDF already in /tmp
-    d, facts = worker.convert_remote("bucket", key, 6, 8, False)
-    assert sorted(d.pages) == [6, 7, 8] and d.texts[0].text == "copy page 6" and "seconds" in facts
+    docs, facts = worker.convert_remote("bucket", key, [(6, 8), (10, 10)], False)
+    assert sorted(docs) == [6, 10] and sorted(docs[6].pages) == [6, 7, 8] and "seconds" in facts
+    assert docs[10].texts[0].text == "copy page 10"
 
 
 def test_warm_ping_loads_models(monkeypatch):
