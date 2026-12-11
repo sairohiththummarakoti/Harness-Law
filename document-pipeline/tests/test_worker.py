@@ -24,16 +24,23 @@ DOCX_KEY = PDF_KEY.replace("Unit1-Pem.pdf", "letter.docx")
 class FakeS3:
     def __init__(self):
         self.puts, self.tags, self.downloads = {}, [], []
+        self.current, self.put_tagging = {}, {}
 
     def download_file(self, bucket, key, local):
         self.downloads.append(key)
         open(local, "wb").write(b"%PDF-1.4 fake")
 
-    def put_object(self, Bucket, Key, Body, ContentType):
+    def get_object_tagging(self, Bucket, Key):
+        return {"TagSet": [{"Key": k, "Value": v} for k, v in self.current.get(Key, {}).items()]}
+
+    def put_object(self, Bucket, Key, Body, ContentType, Tagging=None):
+        if Tagging:
+            self.put_tagging[Key] = Tagging
         self.puts[Key] = Body
 
     def put_object_tagging(self, Bucket, Key, Tagging):
         self.tags.append((Key, {t["Key"]: t["Value"] for t in Tagging["TagSet"]}))
+        self.current[Key] = self.tags[-1][1]
 
 
 @pytest.fixture
@@ -153,3 +160,12 @@ def test_two_files_in_one_folder_do_not_overwrite_each_other():
     ca = worker.chunk_records([{"text": "x"}], a, "bkt", PDF_KEY)[0]
     cb = worker.chunk_records([{"text": "x"}], b, "bkt", other)[0]
     assert ca["chunk_id"] != cb["chunk_id"] and ca["doc_id"] != cb["doc_id"]
+
+
+def test_purge_tag_is_kept_and_copied_to_derived_files(env):
+    fake, _ = env
+    fake.current[PDF_KEY] = {"harness-purge": "true"}
+    worker.handler(sqs_event(PDF_KEY), None)
+    assert fake.tags[-1][1] == {"harness-purge": "true", "pipeline-status": "indexed", "chunks": "1"}
+    assert fake.put_tagging and set(fake.put_tagging.values()) == {"harness-purge=true"}
+    assert len(fake.put_tagging) == 4     # document.txt, docling.json, chunks.jsonl, timings.json

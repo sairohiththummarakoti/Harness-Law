@@ -49,3 +49,16 @@ the question, OpenSearch k-NN, Qwen3 answer). The terminal prints the same times
 - `--pdf` uploads into folder `pipeline-demo`; that file is indexed for the user but is not listed in the
   portal (the portal lists files from its own database). To trace a file uploaded in the portal, use `--latest`.
 - `--scope file|case|all` sets what the question searches (default: only this file).
+
+## Purging test uploads (`purge_uploads.py`)
+
+`trace_pipeline.py --pdf` tags its uploads `harness-purge=true` (add `--keep` to skip); the worker copies
+the tag to the derived files. An S3 lifecycle rule deletes tagged objects after 1 day. To remove a test
+upload completely now, including its chunks in OpenSearch (which the lifecycle rule does not touch):
+
+```
+python document-pipeline/eval/purge_uploads.py --user-id $U --tagged          # dry run
+python document-pipeline/eval/purge_uploads.py --user-id $U --tagged --yes    # delete
+```
+Also `--case <folder>`, `--since YYYY-MM-DD` and `--key <upload key>`. Portal uploads have a record in
+the portal database: delete those in the portal.

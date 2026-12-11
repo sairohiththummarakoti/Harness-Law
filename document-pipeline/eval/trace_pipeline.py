@@ -103,7 +103,7 @@ def open_span(tracer, name, parent, start, kind="CHAIN"):
 
 # ---------- S3 side ----------
 
-def upload(pdf, user_id, case):
+def upload(pdf, user_id, case, purge=True):
     """Upload like the portal does (same key layout), so the evidence-worker picks it up."""
     pdf = Path(pdf).expanduser()
     name = pdf.name.replace("/", "_")
@@ -111,7 +111,10 @@ def upload(pdf, user_id, case):
     file_hash = hashlib.sha256(f"{user_id}|{case}|{name}|{time.time()}".encode()).hexdigest()
     key = f"users/{user_id}/{case}/files/{folder_id}/upload-{file_hash}-{name}"
     t0 = time.time()
-    s3.upload_file(str(pdf), BUCKET, key, ExtraArgs={"ContentType": "application/pdf"})
+    extra = {"ContentType": "application/pdf"}
+    if purge:
+        extra["Tagging"] = "harness-purge=true"     # deleted by the S3 lifecycle rule after 1 day
+    s3.upload_file(str(pdf), BUCKET, key, ExtraArgs=extra)
     return key, t0, time.time(), pdf.stat().st_size
 
 
@@ -257,6 +260,8 @@ def main():
                     help="search only this file (default), its folder, or all your documents")
     ap.add_argument("--k", type=int, default=settings.ASK_DEFAULT_K)
     ap.add_argument("--timeout", type=int, default=1200, help="seconds to wait for the worker")
+    ap.add_argument("--keep", action="store_true",
+                    help="with --pdf: do not tag the upload for purging (default: tagged harness-purge=true)")
     ap.add_argument("--phoenix", default="http://localhost:6006")
     ap.add_argument("--project", default="harness-pipeline")
     args = ap.parse_args()
@@ -268,7 +273,7 @@ def main():
 
     if args.pdf:
         print(f"Uploading {Path(args.pdf).name} to s3://{BUCKET} ...")
-        key, up_start, up_end, size = upload(args.pdf, args.user_id, args.case)
+        key, up_start, up_end, size = upload(args.pdf, args.user_id, args.case, purge=not args.keep)
     else:
         if args.latest:
             obj = latest_upload(args.user_id)
