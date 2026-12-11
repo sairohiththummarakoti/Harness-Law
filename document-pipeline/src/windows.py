@@ -35,3 +35,9 @@ def convert_in_windows(convert_range, pdf_path, window):
         parts.append(convert_range(pdf_path, page_range))
         gc.collect()  # free the previous window's page images before the next one
     return DoclingDocument.concatenate(parts)
+
+
+def convert_pages_in_windows(convert_range, pdf_path, first, last, window):
+    """Like convert_in_windows, for pages first..last only (1-based, inclusive). Returns a list of parts."""
+    n = last - first + 1
+    return [convert_range(pdf_path, (first + a - 1, first + b - 1)) for a, b in page_windows(n, window)]
