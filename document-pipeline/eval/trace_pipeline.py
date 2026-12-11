@@ -320,7 +320,7 @@ def main():
     for i, st in enumerate(timings["steps"], 1):
         label, kind = STEP_LABELS.get(st["step"], (st["step"], "CHAIN"))
         facts = {k: v for k, v in st.items() if k not in ("step", "start", "end")}
-        extra = ", ".join(f"{k} {v}" for k, v in facts.items() if k in ("pages", "chunks"))
+        extra = ", ".join(f"{k} {v}" for k, v in facts.items() if k in ("pages", "chunks", "ocr"))
         name = f"3.{i} {label}" + (f" ({extra})" if extra else "")
         attrs = {f"step.{k}": v for k, v in facts.items()}
         if st["step"] in outputs:
