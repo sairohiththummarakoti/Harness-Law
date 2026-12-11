@@ -48,13 +48,15 @@ def plan(n_pages, pdf_type, scanned_pages, textract=True, size=None, max_parts=N
     Each group is converted by one Lambda (this one for the first group, copies for the others)."""
     import textract_pages
 
-    size = size or settings.FANOUT_PAGES
     max_parts = max_parts or settings.FANOUT_MAX_PARTS
+    if pdf_type == "scanned" and settings.SCANNED_ROUTE == "textract":
+        return {"groups": [], "textract_pages": list(range(1, n_pages + 1))}
+    ocr = pdf_type != "native" and not (pdf_type == "hybrid" and textract)
+    size = size or (settings.FANOUT_PAGES_OCR if ocr else settings.FANOUT_PAGES)
     if pdf_type == "hybrid" and textract:
         runs = [(a, b) for kind, a, b in textract_pages.runs(n_pages, scanned_pages) if kind == "text"]
         return {"groups": [{"ocr": False, "ranges": g} for g in group(runs, size, max_parts)],
                 "textract_pages": list(scanned_pages)}
-    ocr = pdf_type != "native"
     return {"groups": [{"ocr": ocr, "ranges": g} for g in group([(1, n_pages)], size, max_parts)],
             "textract_pages": []}
 

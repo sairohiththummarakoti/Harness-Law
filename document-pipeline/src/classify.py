@@ -64,4 +64,5 @@ def ocr_for(pdf_type):
 def route_for(pdf_type):
     """Route name shown in the trace."""
     hybrid = "textract + docling-ocr-off" if settings.HYBRID_ROUTE == "textract" else "docling-ocr-on"
-    return {"native": "docling-ocr-off", "scanned": "docling-ocr-on", "hybrid": hybrid}[pdf_type]
+    scanned = "textract" if settings.SCANNED_ROUTE == "textract" else "docling-ocr-on"
+    return {"native": "docling-ocr-off", "scanned": scanned, "hybrid": hybrid}[pdf_type]
