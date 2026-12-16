@@ -68,7 +68,7 @@ EMBED_WORKERS = int(_env("EMBED_WORKERS", "8"))  # parallel Bedrock calls per fi
 # Portal evidence (harnesslaw-prod-evidence): SQS -> evidence-worker
 EVIDENCE_INDEX = _env("EVIDENCE_INDEX", "evidence-chunks")
 # Vector store for search: "opensearch" (live) or "s3vectors" (trial, see vector_s3.py)
-VECTOR_STORE = _env("VECTOR_STORE", "opensearch")
+VECTOR_STORE = _env("VECTOR_STORE", "s3vectors")  # OpenSearch retired Dec 2026; "opensearch" only for old data
 S3V_BUCKET = _env("S3V_BUCKET", "harnesslaw-evidence-vectors")
 S3V_INDEX = _env("S3V_INDEX", "evidence-chunks")
 MAX_FILE_MB = float(_env("MAX_FILE_MB", "50"))

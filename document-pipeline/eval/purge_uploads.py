@@ -27,7 +27,6 @@ os.environ.setdefault("EVIDENCE_INDEX", "evidence-chunks")
 os.environ.setdefault("VECTOR_STORE", "s3vectors")       # live store; VECTOR_STORE=opensearch for the old one
 
 import boto3  # noqa: E402
-from opensearchpy import helpers  # noqa: E402
 
 import evidence_paths as paths  # noqa: E402
 import rag_store  # noqa: E402
@@ -92,10 +91,15 @@ def main():
         print("Nothing matches.")
         return
 
-    os_client = rag_store.client()
+    use_os = settings.VECTOR_STORE == "opensearch"           # OpenSearch is retired; only if asked for
+    os_client = rag_store.client() if use_os else None
     plan = []
     for key, info, size in targets:
-        chunk_ids = rag_store.existing_chunk_ids(info["file_id"], os_client, settings.EVIDENCE_INDEX)
+        if use_os:
+            chunk_ids = rag_store.existing_chunk_ids(info["file_id"], os_client, settings.EVIDENCE_INDEX)
+        else:                                             # the worker tags each upload with chunks=N
+            n = int(tags_of(key).get("chunks", "0") or 0)
+            chunk_ids = [f"{info['file_id']}::{i:04d}" for i in range(n)]
         plan.append((key, info, size, derived_keys(info), chunk_ids))
         print(f"{info['case']:<16} {size / 1e6:6.2f} MB  derived {len(plan[-1][3])}  chunks {len(chunk_ids):3d}  "
               f"{info['file_name'][:60]}")
@@ -106,7 +110,8 @@ def main():
         return
 
     for key, info, _, derived, chunk_ids in plan:
-        if chunk_ids:
+        if use_os and chunk_ids:
+            from opensearchpy import helpers
             ok, errors = helpers.bulk(os_client, ({"_op_type": "delete", "_index": settings.EVIDENCE_INDEX,
                                                    "_id": cid} for cid in chunk_ids), raise_on_error=False)
             if errors:
