@@ -79,6 +79,9 @@ def test_label_writes_pairs_rejects_and_resumes(tmp_path, monkeypatch):
     # second run: nothing left to do
     s2 = make_pairs.main(argv)
     assert s2["units_labelled"] == 3
+    # retry: the rejected one is labelled again, kept pairs are not
+    s3 = make_pairs.main(argv + ["--retry-rejected"])
+    assert s3["kept"] == 2 and s3["rejected"] == 1 and (out / "rejected.previous.jsonl").exists()
 
 
 def test_split_by_document_and_cap_none(tmp_path, monkeypatch):
@@ -123,7 +126,7 @@ RECORD = {
     "research_question": "Which classifier best detects attacks on agricultural sensor networks?",
     "method": "Comparison of three classifiers on labelled attack data.",
     "results": ["The random forest gave the best results."], "data_statement": "Public dataset.",
-    "retracted": False, "quotes": [{"field": "corresponding_author", "quote": "Keshav Kaushik (corresponding author)"}],
+    "retracted": False, "quotes": [{"field": "contribution_roles", "quote": "I.S. and K.K. conceptualization"}],
 }
 
 
@@ -137,16 +140,33 @@ def test_paper_text_keeps_front_and_statements():
     assert text.count("Section 3") == 2 * 4   # chunks 1 and 2 only, not 3-5
 
 
+def test_statements_survive_a_long_front_matter():
+    long_front = [chunk(i, "Introduction text. " * 300, "p9") for i in range(3)]     # ~17,000 chars
+    chs = long_front + [chunk(3, BODY, "p9"), chunk(4, "Conclusions here. " + STATEMENT, "p9")]
+    text = article.paper_text(chs)
+    assert "K.K. conceptualization" in text and len(text) <= 10100
+
+
+def test_title_split_across_lines_still_matches():
+    text = article.paper_text(paper_chunks()).replace("integrated machine", "inte-\ngrated machine")
+    assert article.check(RECORD, text, "Keshav Kaushik")[1] is None
+
+
 def test_article_check_accepts_and_rejects():
     text = article.paper_text(paper_chunks())
     assert article.check(RECORD, text, "Keshav Kaushik")[1] is None
     bad = lambda **kw: article.check({**RECORD, **kw}, text, "Keshav Kaushik")[1]  # noqa: E731
-    assert bad(doi="10.1002/spy2.999") == "doi_not_in_text"            # invented DOI
-    assert bad(orcid="0000-0001-2345-6789") == "orcid_not_in_text"
+    # a DOI / ORCID not visible in the text becomes null (the model must not invent one)
+    assert article.check({**RECORD, "doi": "10.1002/spy2.999"}, text, "Keshav Kaushik")[0]["doi"] is None
+    assert article.check({**RECORD, "orcid": "0000-0001-2345-6789"}, text, "Keshav Kaushik")[0]["orcid"] is None
     assert bad(beneficiary_position=1) == "position_not_beneficiary"
     assert bad(title="A different title") == "title_not_in_text"
     assert bad(retracted=True) == "retraction_not_in_text"
-    assert bad(quotes=[{"field": "x", "quote": "sole author"}]) == "quote_not_in_text"
+    assert bad(quotes=[{"field": "doi", "quote": "sole author"}]) == "quote_not_in_text:doi"
+    rec, reason = article.check({**RECORD, "quotes": RECORD["quotes"] + [{"field": "results", "quote": "made up"}]},
+                                text, "Keshav Kaushik")
+    assert reason is None and len(rec["quotes"]) == 1          # descriptive quote dropped, record kept
+    assert bad(quotes=[]) == "roles_without_quote"
     assert article.check({k: v for k, v in RECORD.items() if k != "doi"}, text)[1] == "missing:doi"
 
 
@@ -165,3 +185,74 @@ def test_label_article_task(tmp_path, monkeypatch):
     assert len(calls) == 2 and s["kept"] == 2 and s["publication_types"] == {"journal_article": 2}
     pair = json.loads((tmp_path / "out" / "pairs.jsonl").read_text().splitlines()[0])
     assert json.loads(pair["messages"][-1]["content"])["doi"] == "10.1002/spy2.437"
+
+
+def test_reference_list_is_not_shown_and_openalex_conflicts_rejected():
+    refs = chunk(3, "References 1. Someone. PLoS Computational Biology 9(10) e1003285. doi 10.1371/journal.pcbi.1003285", "p1")
+    refs["headings"] = ["References"]
+    chs = paper_chunks()[:3] + [refs] + paper_chunks()[3:]
+    text = article.paper_text(chs)
+    assert "pcbi" not in text
+    known = {article._loose(RECORD["title"]): {"doi": "10.1002/spy2.437", "year": "2024"}}
+    assert article.check(RECORD, text, "Keshav Kaushik", known)[1] is None
+    other = {article._loose(RECORD["title"]): {"doi": "10.9999/other", "year": "2024"}}
+    assert article.check(RECORD, text, "Keshav Kaushik", other)[1] == "doi_conflicts_openalex"
+    old = {article._loose(RECORD["title"]): {"doi": "", "year": "2030"}}
+    assert article.check(RECORD, text, "Keshav Kaushik", old)[1] == "year_conflicts_openalex"
+
+
+def test_furniture_text_takes_headers_of_first_pages():
+    d = {"texts": [
+        {"label": "page_header", "text": "Scientific  Reports | (2026) 16:1234", "prov": [{"page_no": 1}]},
+        {"label": "page_footer", "text": "https://doi.org/10.1038/s41598-026-01234-5", "prov": [{"page_no": 1}]},
+        {"label": "page_header", "text": "Scientific Reports | (2026) 16:1234", "prov": [{"page_no": 2}]},
+        {"label": "page_header", "text": "Page 9 header", "prov": [{"page_no": 9}]},
+        {"label": "text", "text": "Body text", "prov": [{"page_no": 1}]}]}
+    f = article.furniture_text(d)
+    assert f.splitlines() == ["Scientific Reports | (2026) 16:1234", "https://doi.org/10.1038/s41598-026-01234-5"]
+    text = article.paper_text(paper_chunks(), furniture=f)
+    assert "Scientific Reports | (2026)" in text
+
+
+def test_teacher_retries_without_temperature(monkeypatch):
+    import types
+    calls = []
+
+    class VE(Exception):
+        pass
+
+    class Client:
+        exceptions = types.SimpleNamespace(ValidationException=VE)
+
+        def converse(self, **kw):
+            calls.append(kw["inferenceConfig"])
+            if "temperature" in kw["inferenceConfig"]:
+                raise VE("This model doesn't support the temperature field.")
+            return {"output": {"message": {"content": [{"reasoningContent": {}}, {"text": "{}"}]}}, "usage": {}}
+
+    import boto3
+    monkeypatch.setattr(boto3, "client", lambda *a, **k: Client())
+    ask = make_pairs.bedrock_teacher("us.amazon.ergo-1.0", "us-east-2", 100)
+    assert ask("x")[0] == "{}" and ask("y")[0] == "{}"
+    assert calls == [{"maxTokens": 100, "temperature": 0.0}, {"maxTokens": 100}, {"maxTokens": 100}]
+
+
+def test_year_check_accepts_first_online_year():
+    text = article.paper_text(paper_chunks())
+    known = {article._loose(RECORD["title"]): {"doi": "", "year": "2021"}}
+    rec = {**RECORD, "issue_year": 2024, "first_online": "14 July 2021"}
+    assert article.check(rec, text, "Keshav Kaushik", known)[1] is None
+    rec = {**RECORD, "issue_year": 2024, "first_online": None}     # issue 3 years after first online: fine
+    assert article.check(rec, text, "Keshav Kaushik", known)[1] is None
+    rec = {**RECORD, "issue_year": 2018, "first_online": None}     # before OpenAlex's first year: wrong
+    assert article.check(rec, text, "Keshav Kaushik", known)[1] == "year_conflicts_openalex"
+
+
+def test_statement_under_references_heading_is_kept_but_reference_list_is_not():
+    st = chunk(5, "Author Contributions: Conceptualization, A.B., K.K. and S.B.; methodology, K.K.\n"
+                  "Data Availability Statement: Not applicable.\n"
+                  "References\n1. Someone. PLoS Computational Biology 9(10). doi 10.1371/journal.pcbi.1003285", "p1")
+    st["headings"] = ["References"]
+    text = article.paper_text(paper_chunks()[:5] + [st])
+    assert "K.K. and S.B.; methodology" in text and "Data Availability" in text
+    assert "pcbi" not in text

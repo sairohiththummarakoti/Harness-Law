@@ -123,14 +123,15 @@ export async function presignS3PutUrl(
 
 export async function presignS3GetUrl(
   config: S3Config,
-  params: { key: string; versionId?: string; filename?: string; expiresInSeconds?: number; nowMs?: number }
+  params: { key: string; versionId?: string; filename?: string; expiresInSeconds?: number; nowMs?: number; inline?: boolean }
 ): Promise<{ url: string; expiresInSeconds: number }> {
   const expiresInSeconds = Math.max(60, Math.min(900, Math.floor(params.expiresInSeconds ?? 300)));
   const extraQuery: Record<string, string> = {};
   if (params.versionId) extraQuery.versionId = params.versionId;
   if (params.filename) {
     const safe = params.filename.replace(/["\\\r\n]/g, '_').slice(0, 180) || 'document';
-    extraQuery['response-content-disposition'] = `attachment; filename="${safe}"`;
+    extraQuery['response-content-disposition'] = `${params.inline ? 'inline' : 'attachment'}; filename="${safe}"`;
+    if (params.inline) extraQuery['response-content-type'] = 'application/pdf';
   }
   const url = await signPresignedUrl(config, {
     method: 'GET',
