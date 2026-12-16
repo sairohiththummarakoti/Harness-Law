@@ -14,6 +14,9 @@ async function hmac(key: Uint8Array, message: string): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.sign('HMAC', imported, buffer(encoder.encode(message))));
 }
 
+/** SigV4 sorts by byte value: "X-Amz-..." comes before "response-..." (localeCompare ignores case). */
+const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 function validateBucketAndKey(config: S3Config, key: string) {
   if (!config.bucket || !config.region || !config.accessKeyId || !config.secretAccessKey || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(config.bucket)) {
     throw new Error('Private S3 storage is not configured.');
@@ -78,7 +81,7 @@ async function signPresignedUrl(
   const headerEntries: [string, string][] = [
     ['host', endpoint.host] as [string, string],
     ...Object.entries(opts.signedHeaders ?? {}).map(([k, v]): [string, string] => [k.toLowerCase(), v.trim().replace(/\s+/g, ' ')]),
-  ].sort(([a], [b]) => a.localeCompare(b));
+  ].sort(([a], [b]) => byCodePoint(a, b));
   const signedHeadersList = headerEntries.map(([k]) => k).join(';');
   const canonicalHeaders = headerEntries.map(([k, v]) => `${k}:${v}\n`).join('');
 
@@ -90,7 +93,7 @@ async function signPresignedUrl(
     ['X-Amz-SignedHeaders', signedHeadersList] as [string, string],
     ...(config.sessionToken ? [['X-Amz-Security-Token', config.sessionToken] as [string, string]] : []),
     ...Object.entries(opts.extraQuery ?? {}).map(([k, v]): [string, string] => [k, v]),
-  ].sort(([a], [b]) => a.localeCompare(b));
+  ].sort(([a], [b]) => byCodePoint(a, b));
 
   const canonicalQuery = queryParams.map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`).join('&');
   const canonicalRequest = [opts.method, path, canonicalQuery, canonicalHeaders, signedHeadersList, 'UNSIGNED-PAYLOAD'].join('\n');
