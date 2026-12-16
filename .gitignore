@@ -57,3 +57,4 @@ __pycache__/
 
 # RAG evaluation outputs
 /document-pipeline/eval/reports/
+document-pipeline/distill/out*/
