@@ -8,6 +8,8 @@
 
     export OPENALEX_API_KEY=...            # free: openalex.org/settings/api
     python distill/collect_papers.py --orcid 0000-0003-3777-765X --out ~/harness-papers/keshav
+    python distill/collect_papers.py --candidates ~/harness-papers/candidates.csv --out ~/harness-papers/training \\
+        --types article,conference-paper,book-chapter,preprint --max-downloads 40 --check-name
 
 Run it again any time: files already downloaded are kept and not fetched again.
 Needs: pip install requests
@@ -23,8 +25,8 @@ from pathlib import Path
 API = "https://api.openalex.org"
 UA = "HarnessLaw-research-collector/1.0 (mailto:{mailto})"
 FIELDS = ["n", "status", "file", "year", "type", "source_type", "venue", "title", "authors",
-          "position", "n_authors", "doi", "is_oa", "oa_status", "retracted", "cited_by", "pdf_url",
-          "landing_url", "openalex_id"]
+          "position", "n_authors", "doi", "is_oa", "oa_status", "license", "retracted", "cited_by",
+          "pdf_url", "landing_url", "openalex_id"]
 
 
 def session(mailto):
@@ -51,7 +53,7 @@ def author_ids(s, orcid, key, extra=()):
     print(f"OpenAlex author: {a.get('display_name')}  {a['id']}  works: {a.get('works_count')}  "
           f"(ORCID {orcid})")
     ids = [a["id"].rsplit("/", 1)[-1]] + [x for x in extra if x]
-    return ids
+    return ids, a.get("display_name") or ""
 
 
 def list_works(s, ids, key):
@@ -88,6 +90,7 @@ def row_for(i, w, ids):
         "venue": src.get("display_name") or "", "title": w.get("display_name") or w.get("title") or "",
         "authors": "; ".join(names), "position": pos, "n_authors": len(names), "doi": doi,
         "is_oa": oa.get("is_oa", False), "oa_status": oa.get("oa_status") or "",
+        "license": best.get("license") or "",
         "retracted": w.get("is_retracted", False), "cited_by": w.get("cited_by_count", 0),
         "pdf_url": pdf, "landing_url": loc.get("landing_page_url") or (f"https://doi.org/{doi}" if doi else ""),
         "openalex_id": (w.get("id") or "").rsplit("/", 1)[-1],
@@ -110,42 +113,54 @@ def download(s, url, path):
     return None
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--orcid", required=True)
-    ap.add_argument("--extra-author-id", action="append", default=[],
-                    help="another OpenAlex author ID for the same person (if his works are split)")
-    ap.add_argument("--out", required=True, help="folder for PDFs and papers.csv")
-    ap.add_argument("--api-key", default=os.environ.get("OPENALEX_API_KEY"))
-    ap.add_argument("--mailto", default=os.environ.get("OPENALEX_MAILTO", ""))
-    ap.add_argument("--list-only", action="store_true", help="write papers.csv without downloading")
-    ap.add_argument("--delay", type=float, default=1.0, help="seconds between downloads")
-    args = ap.parse_args(argv)
-    if not args.api_key:
-        sys.exit("Set OPENALEX_API_KEY (free at openalex.org/settings/api) or pass --api-key.")
+def surname_in_pdf(path, name):
+    """True if the researcher's surname is in the PDF text, False if not, None if it can't be read.
+    OpenAlex sometimes merges different people with the same name (Keshav: a medical namesake)."""
+    try:
+        import pymupdf
+    except ImportError:
+        return None
+    try:
+        text = " ".join(pg.get_text() for pg in pymupdf.open(path)).lower()
+    except Exception:  # noqa: BLE001
+        return None
+    surname = re.sub(r"[^a-z]", "", (name.split() or [""])[-1].lower())
+    return bool(surname) and surname in re.sub(r"[^a-z]", "", text)
 
-    out = Path(args.out).expanduser()
+
+def collect_one(s, args, ids, name, out):
+    """List the works of one researcher, download open-access PDFs, write papers.csv."""
     (out / "pdfs").mkdir(parents=True, exist_ok=True)
-    s = session(args.mailto)
-    ids = author_ids(s, args.orcid, args.api_key, args.extra_author_id)
     works = list_works(s, ids, args.api_key)
     rows = [row_for(i, w, ids) for i, w in enumerate(works, 1)]
-    print(f"{len(rows)} works listed")
-
+    types = set(args.types.split(",")) if args.types else None
+    print(f"{name}: {len(rows)} works listed")
+    got = sum(1 for r in rows if (out / "pdfs" / filename(r)).exists())
     for r in rows:
         path = out / "pdfs" / filename(r)
         if path.exists():
             r["status"], r["file"] = "downloaded", path.name
+        elif types and r["type"] not in types:
+            r["status"] = f"skipped: type {r['type']}"
+        elif r["retracted"]:
+            r["status"] = "skipped: retracted"
         elif args.list_only:
             r["status"] = "listed"
         elif not r["pdf_url"]:
             r["status"] = "manual: no open-access PDF"
+        elif args.max_downloads and got >= args.max_downloads:
+            r["status"] = "skipped: max downloads reached"
         else:
             try:
                 err = download(s, r["pdf_url"], path)
             except Exception as e:  # noqa: BLE001
                 err = f"error {type(e).__name__}"
+            if not err and args.check_name and surname_in_pdf(path, name) is False:
+                (out / "not-theirs").mkdir(exist_ok=True)
+                path.rename(out / "not-theirs" / path.name)
+                err = "name not in PDF (moved to not-theirs/)"
             r["status"], r["file"] = (f"manual: {err}", "") if err else ("downloaded", path.name)
+            got += not err
             print(f"  [{r['n']:3d}/{len(rows)}] {r['status'][:40]:40s} {r['title'][:60]}")
             time.sleep(args.delay)
 
@@ -157,13 +172,55 @@ def main(argv=None):
     for r in rows:
         k = r["status"].split(":")[0]
         counts[k] = counts.get(k, 0) + 1
-    by_type = {}
-    for r in rows:
-        by_type[r["type"] or "?"] = by_type.get(r["type"] or "?", 0) + 1
-    print(f"\nStatus: {counts}\nTypes: {by_type}")
-    print(f"Retracted: {sum(1 for r in rows if r['retracted'])}")
-    print(f"PDFs in {out / 'pdfs'}  |  full list in {out / 'papers.csv'}")
+    print(f"  status: {counts}  |  {out / 'pdfs'}")
     return rows
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    who = ap.add_mutually_exclusive_group(required=True)
+    who.add_argument("--orcid", help="one researcher, by ORCID")
+    who.add_argument("--author-id", help="one researcher, by OpenAlex author ID (A...)")
+    who.add_argument("--candidates", help="candidates.csv from find_researchers.py: collect them all")
+    ap.add_argument("--extra-author-id", action="append", default=[],
+                    help="another OpenAlex author ID for the same person (if his works are split)")
+    ap.add_argument("--out", required=True, help="folder for PDFs and papers.csv (one subfolder each with --candidates)")
+    ap.add_argument("--api-key", default=os.environ.get("OPENALEX_API_KEY"))
+    ap.add_argument("--mailto", default=os.environ.get("OPENALEX_MAILTO", ""))
+    ap.add_argument("--list-only", action="store_true", help="write papers.csv without downloading")
+    ap.add_argument("--types", default="", help="only these OpenAlex types, e.g. article,conference-paper,book-chapter,preprint")
+    ap.add_argument("--max-downloads", type=int, default=0, help="at most N PDFs per researcher (0 = all)")
+    ap.add_argument("--check-name", action="store_true", help="move PDFs without the researcher's surname to not-theirs/")
+    ap.add_argument("--delay", type=float, default=1.0, help="seconds between downloads")
+    args = ap.parse_args(argv)
+    if not args.api_key:
+        sys.exit("Set OPENALEX_API_KEY (free at openalex.org/settings/api) or pass --api-key.")
+    out = Path(args.out).expanduser()
+    s = session(args.mailto)
+
+    if not args.candidates:
+        if args.orcid:
+            ids, name = author_ids(s, args.orcid, args.api_key, args.extra_author_id)
+        else:
+            a = api_get(s, f"/authors/{args.author_id}", {}, args.api_key)
+            ids, name = [args.author_id] + args.extra_author_id, a.get("display_name", "")
+        return collect_one(s, args, ids, name, out)
+
+    manifest = []
+    with open(Path(args.candidates).expanduser(), encoding="utf-8") as f:
+        people = list(csv.DictReader(f))
+    for p in people:
+        folder = out / slug(p["name"], 40).lower()
+        rows = collect_one(s, args, [p["author_id"]], p["name"], folder)
+        manifest.append({"case": "training-" + slug(p["name"], 30).lower(), "beneficiary": p["name"],
+                         "author_id": p["author_id"], "folder": str(folder),
+                         "pdfs": sum(r["status"] == "downloaded" for r in rows)})
+    with open(out / "manifest.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(manifest[0]))
+        w.writeheader()
+        w.writerows(manifest)
+    print(f"\n{len(manifest)} researchers, {sum(m['pdfs'] for m in manifest)} PDFs -> {out / 'manifest.csv'}")
+    return manifest
 
 
 if __name__ == "__main__":

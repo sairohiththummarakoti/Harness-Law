@@ -68,6 +68,21 @@ def read_jsonl(text):
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
+def furniture_for(chunks, bucket):
+    """{doc_id: page header/footer text of pages 1-2} from each upload's docling.json (S3)."""
+    import boto3
+    s3 = boto3.client("s3", region_name=REGION)
+    out = {}
+    for doc_id, uri in {c.get("doc_id"): c.get("source_json") for c in chunks if c.get("source_json")}.items():
+        try:
+            b, k = uri.replace("s3://", "").split("/", 1)
+            d = json.loads(s3.get_object(Bucket=b, Key=k)["Body"].read())
+            out[doc_id] = article.furniture_text(d)
+        except Exception as e:  # noqa: BLE001  (header lines are a bonus, never a blocker)
+            print(f"  ! no header/footer for {doc_id}: {type(e).__name__}")
+    return out
+
+
 def load_chunks(args):
     chunks = []
     for path in args.chunks or []:
@@ -90,15 +105,23 @@ def bedrock_teacher(model_id, region, max_tokens, system=labels.TEACHER_PROMPT):
     client = boto3.client("bedrock-runtime", region_name=region,
                           config=Config(retries={"max_attempts": 8, "mode": "adaptive"}, read_timeout=120))
 
+    config = {"maxTokens": max_tokens, "temperature": 0.0}
+
     def ask(message):
-        resp = client.converse(
-            modelId=model_id,
-            system=[{"text": system}],
-            messages=[{"role": "user", "content": [{"text": message}]}],
-            inferenceConfig={"maxTokens": max_tokens, "temperature": 0.0},
-        )
+        kwargs = dict(modelId=model_id, system=[{"text": system}],
+                      messages=[{"role": "user", "content": [{"text": message}]}])
+        try:
+            resp = client.converse(**kwargs, inferenceConfig=dict(config))
+        except client.exceptions.ValidationException as e:
+            if "temperature" not in str(e):
+                raise
+            config.pop("temperature", None)          # some models (e.g. Ergo) fix their own sampling
+            resp = client.converse(**kwargs, inferenceConfig=dict(config))
+        # reasoning models may return reasoningContent blocks: keep only the answer text
         text = "".join(p.get("text", "") for p in resp["output"]["message"]["content"])
-        return text, resp.get("usage", {})
+        usage = dict(resp.get("usage", {}))
+        usage["stopReason"] = resp.get("stopReason")        # "max_tokens" = answer cut off
+        return text, usage
     return ask
 
 
@@ -112,7 +135,7 @@ def done_ids(out):
     return ids
 
 
-def units_for(task, chunks, beneficiary):
+def units_for(task, chunks, beneficiary, known_index=None, furniture=None):
     """What one teacher call covers: a chunk, or a whole paper (all chunks of one doc_id)."""
     if task == "chunk":
         return [{"id": c.get("chunk_id"), "doc_id": c.get("doc_id"), "file_name": c.get("file_name"),
@@ -124,10 +147,10 @@ def units_for(task, chunks, beneficiary):
         papers[c.get("doc_id")].append(c)
     units = []
     for doc_id, chs in papers.items():
-        text = article.paper_text(chs)
+        text = article.paper_text(chs, furniture=(furniture or {}).get(doc_id, ""))
         units.append({"id": doc_id, "doc_id": doc_id, "file_name": chs[0].get("file_name"), "pages": None,
                       "message": article.message(text, beneficiary),
-                      "check": (lambda parsed, t=text: article.check(parsed, t, beneficiary)),
+                      "check": (lambda parsed, t=text: article.check(parsed, t, beneficiary, known_index)),
                       "example": (lambda lab, t=text: article.to_example(t, lab, beneficiary))})
     return units
 
@@ -143,7 +166,15 @@ def cmd_label(args, ask=None):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     chunks = load_chunks(args)
-    units = units_for(args.task, chunks, args.beneficiary)
+    known = article.load_known(Path(args.metadata).expanduser()) if args.metadata else None
+    if known:
+        print(f"Cross-checking DOI and year against {len(known)} OpenAlex records in {args.metadata}")
+    furniture = furniture_for(chunks, args.bucket) if args.task == "article" and not args.chunks else None
+    units = units_for(args.task, chunks, args.beneficiary, known, furniture)
+    if args.retry_rejected and (out / "rejected.jsonl").exists():
+        n = sum(1 for _ in open(out / "rejected.jsonl", encoding="utf-8"))
+        (out / "rejected.jsonl").rename(out / "rejected.previous.jsonl")   # kept for reference
+        print(f"Retrying {n} previously rejected units (old file: rejected.previous.jsonl)")
     seen = done_ids(out)
     todo = [u for u in units if u["id"] not in seen]
     if args.limit:
@@ -195,13 +226,28 @@ def cmd_label(args, ask=None):
     return summarize(out, args)
 
 
+def label_manifest(args):
+    """One label run per researcher (case), all into the same output folder."""
+    with open(Path(args.manifest).expanduser(), encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    s = None
+    for i, row in enumerate(rows, 1):
+        print(f"\n===== [{i}/{len(rows)}] {row['case']}  ({row['beneficiary']})")
+        args.case, args.beneficiary = row["case"], row["beneficiary"]
+        papers = Path(row["folder"]) / "papers.csv"
+        args.metadata = str(papers) if papers.exists() else None
+        s = cmd_label(args)
+        args.retry_rejected = False            # retry once per run, not once per case
+    return s
+
+
 def summarize(out, args):
     pairs = read_jsonl((out / "pairs.jsonl").read_text(encoding="utf-8")) if (out / "pairs.jsonl").exists() else []
     rejected = read_jsonl((out / "rejected.jsonl").read_text(encoding="utf-8")) if (out / "rejected.jsonl").exists() else []
     tin = tout = 0
     for row in pairs + rejected:
         u = row["meta"].get("usage") or {}
-        tin += u.get("inputTokens", 0)
+        tin += u.get("inputTokens", 0) + u.get("cacheReadInputTokens", 0) + u.get("cacheWriteInputTokens", 0)
         tout += u.get("outputTokens", 0)
     key = "criterion" if args.task == "chunk" else "publication_type"
     crit = collections.Counter(json.loads(p["messages"][-1]["content"])[key] for p in pairs)
@@ -227,6 +273,25 @@ def summarize(out, args):
 
 
 # ---------------------------------------------------------------- review and split
+
+def cmd_show(args):
+    """Print exactly what the teacher gets for papers whose file name contains --match."""
+    chunks = load_chunks(args)
+    furniture = furniture_for(chunks, args.bucket) if not args.chunks else {}
+    papers = collections.defaultdict(list)
+    for c in chunks:
+        papers[c.get("doc_id")].append(c)
+    for doc_id, chs in papers.items():
+        name = chs[0].get("file_name") or ""
+        if args.match.lower() not in name.lower():
+            continue
+        heads = sorted({" > ".join(c.get("headings") or []) for c in chs})
+        print(f"\n######## {name}  ({len(chs)} chunks)")
+        print(f"header/footer lines found: {len((furniture.get(doc_id) or '').splitlines())}")
+        print("chunk headings:", " | ".join(h[:40] for h in heads)[:1500])
+        print("-------- teacher input --------")
+        print(article.paper_text(chs, furniture=furniture.get(doc_id, "")))
+
 
 def cmd_review(args):
     out = Path(args.out)
@@ -301,6 +366,10 @@ def main(argv=None):
     lab.add_argument("--beneficiary", default="", help="the applicant's name, e.g. 'Keshav Kaushik'")
     lab.add_argument("--teacher", default=os.environ.get("TEACHER_MODEL_ID"), help="Bedrock model ID of the teacher")
     lab.add_argument("--region", default=REGION)
+    lab.add_argument("--metadata", help="papers.csv from collect_papers.py: reject DOI/year that conflict with OpenAlex")
+    lab.add_argument("--manifest", help="manifest.csv from collect_papers.py --candidates: label every case "
+                     "with its own beneficiary and papers.csv")
+    lab.add_argument("--retry-rejected", action="store_true", help="label rejected units again (after a fix)")
     lab.add_argument("--limit", type=int, default=0, help="label at most N new chunks (pilot: 50)")
     lab.add_argument("--workers", type=int, default=4)
     lab.add_argument("--min-chars", type=int, default=200, help="skip chunks shorter than this")
@@ -308,21 +377,31 @@ def main(argv=None):
     lab.add_argument("--price-in", type=float, default=1.0, help="USD per million input tokens (unconfirmed)")
     lab.add_argument("--price-out", type=float, default=3.0, help="USD per million output tokens (unconfirmed)")
 
+    show = sub.add_parser("show", help="print the teacher input for matching papers")
+    show.add_argument("--match", required=True, help="part of the file name, e.g. BTH")
+    show.add_argument("--case")
+    show.add_argument("--user-id")
+    show.add_argument("--chunks", nargs="*")
+    show.add_argument("--bucket", default=BUCKET)
+    show.add_argument("--min-chars", type=int, default=200)
+
     rev = sub.add_parser("review", help="CSV sample for a human check")
     rev.add_argument("--share", type=float, default=0.1)
 
     spl = sub.add_parser("split", help="train / valid / test files, split by document")
     spl.add_argument("--max-none", type=float, default=0.3, help="max share of 'none' examples in train")
 
-    for p in (lab, rev, spl):
+    for p in (lab, rev, spl, show):
         p.add_argument("--task", choices=["chunk", "article"], default="chunk")
         p.add_argument("--out", help="output folder (default distill/out/<task>)")
         p.add_argument("--seed", type=int, default=7)
     args = ap.parse_args(argv)
     args.out = args.out or str(OUT / args.task)
+    if args.cmd == "label" and args.manifest:
+        return label_manifest(args)
     if args.cmd == "label" and not (args.case or args.user_id or args.chunks):
-        ap.error("give --case, --user-id or --chunks")
-    return {"label": cmd_label, "review": cmd_review, "split": cmd_split}[args.cmd](args)
+        ap.error("give --case, --user-id, --chunks or --manifest")
+    return {"label": cmd_label, "review": cmd_review, "split": cmd_split, "show": cmd_show}[args.cmd](args)
 
 
 if __name__ == "__main__":

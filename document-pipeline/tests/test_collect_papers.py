@@ -38,7 +38,7 @@ class FakeSession:
         self.works = [work(i, pdf=f"https://pub/{i}.pdf" if i % 2 else None, oa=bool(i % 2)) for i in range(1, 151)]
 
     def get(self, url, params=None, **kw):
-        if url.endswith("/authors/orcid:0000-0003-3777-765X"):
+        if url.endswith("/authors/orcid:0000-0003-3777-765X") or url.endswith("/authors/A111"):
             return Resp(json={"id": ME, "display_name": "Keshav Kaushik", "works_count": 150})
         if url.endswith("/works"):
             p = params["page"]
@@ -57,9 +57,48 @@ def test_collect_lists_pages_downloads_and_flags_manual(tmp_path, monkeypatch):
     assert status[1] == "downloaded" and status[2] == "manual: no open-access PDF"
     assert status[5].startswith("manual: not_a_pdf")
     assert rows[0]["position"] == 2 and rows[2]["retracted"] is True
-    assert len(list((tmp_path / "pdfs").glob("*.pdf"))) == 74
+    assert status[3] == "skipped: retracted"
+    assert len(list((tmp_path / "pdfs").glob("*.pdf"))) == 73
     with open(tmp_path / "papers.csv") as f:
         assert len(list(csv.DictReader(f))) == 150
     # second run keeps existing files without downloading again
     rows2 = cp.main(["--orcid", "0000-0003-3777-765X", "--out", str(tmp_path), "--api-key", "k"])
-    assert sum(r["status"] == "downloaded" for r in rows2) == 74
+    assert sum(r["status"] == "downloaded" for r in rows2) == 73
+
+
+def test_candidates_caps_types_and_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "session", lambda m: FakeSession())
+    monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cp, "surname_in_pdf", lambda path, name: "Paper-7_" not in path.name)
+    cand = tmp_path / "candidates.csv"
+    cand.write_text("author_id,name\nA111,Keshav Kaushik\n")
+    m = cp.main(["--candidates", str(cand), "--out", str(tmp_path / "t"), "--api-key", "k",
+                 "--types", "article", "--max-downloads", "5", "--check-name"])
+    assert m[0]["case"] == "training-keshav-kaushik" and m[0]["pdfs"] == 5
+    folder = tmp_path / "t" / "keshav-kaushik"
+    assert len(list((folder / "pdfs").glob("*.pdf"))) == 5
+    assert len(list((folder / "not-theirs").glob("*.pdf"))) == 1          # paper 7 lacked the name
+    assert (tmp_path / "t" / "manifest.csv").exists()
+
+
+def test_find_researchers_ranks_and_filters(tmp_path, monkeypatch):
+    import find_researchers as fr
+
+    class S:
+        headers = {}
+
+        def get(self, url, params=None, **kw):
+            if url.endswith("/works"):
+                return Resp(json={"group_by": [
+                    {"key": "https://openalex.org/A1", "key_display_name": "Asha Rao", "count": 30},
+                    {"key": "https://openalex.org/A2", "key_display_name": "Big Lab", "count": 40},
+                    {"key": "https://openalex.org/A5017964817", "key_display_name": "Keshav Kaushik", "count": 50},
+                    {"key": "https://openalex.org/A3", "key_display_name": "Few Papers", "count": 2}]})
+            aid = url.rsplit("/", 1)[-1]
+            return Resp(json={"display_name": {"A1": "Asha Rao", "A2": "Big Lab"}[aid],
+                              "works_count": {"A1": 120, "A2": 5000}[aid], "orcid": "https://orcid.org/0000-1",
+                              "last_known_institutions": [{"display_name": "IIT X", "country_code": "IN"}]})
+    monkeypatch.setattr(fr.cp, "session", lambda m: S())
+    rows = fr.main(["--query", "intrusion detection", "--out", str(tmp_path / "c.csv"), "--api-key", "k"])
+    assert [r["name"] for r in rows] == ["Asha Rao"]       # Keshav skipped, merged profile and tiny ones out
+    assert rows[0]["orcid"] == "0000-1" and rows[0]["country"] == "IN"
