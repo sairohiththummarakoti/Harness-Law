@@ -119,6 +119,8 @@ def handle_convert_pages(req):
     started, cold = time.time(), _cold
     _cold = False
     info = paths.parse_upload_key(req["key"])
+    if not paths.is_supported(info):          # page ranges are only sent for PDFs (name may be cut)
+        info["extension"] = "pdf"
     local = os.path.join("/tmp", f"{info['file_id']}.{info['extension']}")
     try:
         if not os.path.exists(local):
@@ -301,8 +303,15 @@ def process(bucket, key, size=None, event_time=None):
         return "skipped"                      # derived files, healthchecks, other prefixes
     cold, _cold = _cold, False                # first real upload in this container
     if not paths.is_supported(info):
-        tag_upload(bucket, key, "unsupported", reason=f"file type .{info['extension']}")
-        return "unsupported"
+        # Name cut short (no ".pdf")? Look at the first bytes before giving up.
+        head = s3.get_object(Bucket=bucket, Key=key, Range="bytes=0-7")["Body"].read()
+        sniffed = paths.sniff_extension(head)
+        if sniffed:
+            log.info("No usable extension on %s (.%s); content is %s", key, info["extension"], sniffed)
+            info["extension"] = sniffed
+        else:
+            tag_upload(bucket, key, "unsupported", reason=f"file type .{info['extension']}")
+            return "unsupported"
     if size and size > settings.MAX_FILE_MB * 1024 * 1024:
         tag_upload(bucket, key, "unsupported", reason=f"larger than {settings.MAX_FILE_MB:g} MB")
         return "too-large"
