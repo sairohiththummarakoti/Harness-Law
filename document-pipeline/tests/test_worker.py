@@ -26,6 +26,11 @@ class FakeS3:
         self.puts, self.tags, self.downloads = {}, [], []
         self.current, self.put_tagging = {}, {}
 
+    def get_object(self, Bucket, Key, Range=None):
+        import io
+        head = b"ID3\x04" if Key.endswith(".mp3") else b"%PDF-1.4"
+        return {"Body": io.BytesIO(head)}
+
     def download_file(self, bucket, key, local):
         self.downloads.append(key)
         open(local, "wb").write(b"%PDF-1.4 fake")
@@ -133,6 +138,14 @@ def test_unsupported_type_is_tagged_not_retried(env):
     assert fake.tags == [(key, {"pipeline-status": "unsupported", "pipeline-reason": "file type .mp3"})]
 
 
+def test_pdf_whose_name_lost_its_extension_is_still_converted(env):
+    fake, _ = env
+    key = PDF_KEY.replace("Unit1-Pem.pdf", "2022_Bhardwaj_BTH-Behavior-Based-Structured-Threat-Hunting-Framework-to-An_W4296")
+    assert worker.handler(sqs_event(key), None) == {"batchItemFailures": []}
+    assert fake.tags[-1][1]["pipeline-status"] == "indexed"
+    assert fake.downloads == [key]
+
+
 def test_conversion_error_is_tagged_and_retried(env, monkeypatch):
     fake, _ = env
     monkeypatch.setattr(worker, "convert", lambda *a: (_ for _ in ()).throw(ValueError("corrupt file")))
@@ -198,3 +211,9 @@ def _doc():
     d = DoclingDocument(name="x")
     d.add_text(label=DocItemLabel.TEXT, text="Dr. Raman judged the 2025 Medical AI Challenge.")
     return d
+
+
+def test_sniff_extension():
+    assert paths.sniff_extension(b"%PDF-1.7") == "pdf"
+    assert paths.sniff_extension(b"\x89PNG\r\n") == "png"
+    assert paths.sniff_extension(b"PK\x03\x04") is None      # docx/xlsx/pptx: not guessed

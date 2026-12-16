@@ -41,6 +41,20 @@ def parse_upload_key(key):
     return info
 
 
+# First bytes of the file -> extension, for uploads whose name lost its extension
+# (the portal caps the S3 key at ~308 characters, so long file names are cut, ".pdf" included).
+MAGIC = [(b"%PDF", "pdf"), (b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"),
+         (b"II*\x00", "tiff"), (b"MM\x00*", "tiff")]
+
+
+def sniff_extension(head):
+    """Extension for these first bytes, or None (Office files are zips: not guessed)."""
+    for magic, ext in MAGIC:
+        if head.startswith(magic):
+            return ext
+    return None
+
+
 def is_supported(info):
     return info is not None and info["extension"] in SUPPORTED_EXTENSIONS
 
