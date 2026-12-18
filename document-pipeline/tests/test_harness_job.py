@@ -11,6 +11,15 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "distill"))
 
 import harness_job  # noqa: E402
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_real_models(monkeypatch):
+    """Tests pass their own fake models; never build a real Bedrock client."""
+    monkeypatch.setattr(harness_job, "CLASSIFIER", "none")
+    monkeypatch.setattr(harness_job, "TEACHER", "none")
+    monkeypatch.setattr(harness_job, "WRITER", "plain")
 
 OWNER = "a" * 64
 FOLDER = "b" * 64
@@ -97,7 +106,8 @@ def test_harness_model_record_makes_the_pdf(monkeypatch):
     status = harness_job.run(BUCKET, KEY, student=student, teacher=teacher, writer=writer, openalex=lambda doi: False)
     assert status == "harness-document"
     entry = index(fake)[0]
-    assert entry["status"] == "ready" and entry["papers"] == 1 and entry["extracted"] == {"harness": 1, "ergo": 0, "unread": 0}
+    assert entry["status"] == "ready" and entry["papers"] == 1 and entry["extracted"] == {"articles": 1, "other": 0, "unread": 0}
+    assert entry["title"] == "Authorship of scholarly articles — Keshav Kaushik" and entry["criterion"] == "Criterion vi"
     assert fake.uploads[f"users/{OWNER}/harness-documents/{entry['file']}"][:4] == b"%PDF"
     assert len(seen) == 1 and seen[0].startswith("Beneficiary: Keshav Kaushik") and "Other Other" not in seen[0]
 
@@ -117,7 +127,7 @@ def test_bad_harness_record_falls_back_to_ergo_and_openalex_flags_retraction(mon
                              openalex=lambda doi: len(calls) == 2)          # second paper retracted per OpenAlex
     assert status == "harness-document" and len(calls) == 2
     entry = index(fake)[0]
-    assert entry["extracted"]["ergo"] == 2 and entry["papers"] >= 1
+    assert entry["extracted"]["articles"] == 2 and entry["papers"] == 1     # the retracted one is not relied upon
 
 
 def test_sub_folders_are_read(monkeypatch):
@@ -138,13 +148,14 @@ def test_failures_are_reported_not_raised(monkeypatch):
     assert harness_job.run(BUCKET, KEY, student=None, teacher=lambda m: ("", {}), writer=writer,
                            openalex=lambda d: None) == "harness-failed"
     entry = index(fake)[0]
-    assert entry["status"] == "failed" and "No processed papers" in entry["error"]
+    assert entry["status"] == "failed" and "No processed documents" in entry["error"]
 
     fake2 = FakeS3()
     monkeypatch.setattr(harness_job, "s3", fake2)
-    setup(fake2, beneficiary="")
-    assert harness_job.run(BUCKET, KEY, teacher=lambda m: ("", {}), writer=writer, openalex=lambda d: None) == "harness-failed"
-    assert "applicant's name" in index(fake2)[0]["error"]
+    setup(fake2)
+    req = json.loads(fake2.objects[KEY]); req["folderIdentity"] = "not-a-hash"; fake2.objects[KEY] = json.dumps(req)
+    assert harness_job.run(BUCKET, KEY, writer=writer, openalex=lambda d: None) == "harness-failed"
+    assert "Choose a folder" in index(fake2)[0]["error"]
 
 
 def test_time_limit_uses_plain_paragraphs(monkeypatch):
@@ -175,3 +186,105 @@ def test_pdf_without_truetype_fonts(monkeypatch, tmp_path):
             "paras": {"authorship": "Dr. Kaushik — first author.", "scholarly_work": "It “works”…"}}]
     pages = hd.make_pdf(use, [], "Keshav Kaushik", tmp_path / "x.pdf")
     assert pages >= 3 and (tmp_path / "x.pdf").read_bytes()[:4] == b"%PDF"
+
+
+def test_harness_only_by_default_lists_unreadable_papers(monkeypatch):
+    """Defaults: no Ergo fallback, paragraphs built by code (fast, nothing outside our model)."""
+    fake = FakeS3()
+    monkeypatch.setattr(harness_job, "s3", fake)
+    setup(fake, papers=2)
+    answers = iter([json.dumps(RECORD), "not json"])
+    assert harness_job.run(BUCKET, KEY, student=lambda s, u: next(answers), openalex=lambda d: False) == "harness-document"
+    entry = index(fake)[0]
+    assert entry["extracted"] == {"articles": 1, "other": 0, "unread": 1} and entry["papers"] == 1
+
+
+def test_keep_warm_ping(monkeypatch):
+    monkeypatch.setattr(harness_job, "HARNESS_MODEL_ARN", "")
+    assert harness_job.keep_warm() == {"warm_harness": "no model"}
+    import worker
+    monkeypatch.setattr(worker.harness_job, "keep_warm", lambda: {"warm_harness": "warm"})
+    assert worker.handler({"warm_harness": True}, None) == {"warm_harness": "warm"}
+
+
+AWARD = ("Certificate of Excellence\nIEEE Computer Society\nThis certifies that Keshav Kaushik received the "
+         "Best Paper Award at the 2023 International Conference on Cyber Security, held 12 March 2023. " * 3)
+PRESS = "The Tribune. Young researcher Keshav Kaushik builds tools against cyber crime, writes reporter. " * 5
+OTHER = "Invoice 4411 for office chairs, paid in full. " * 10
+
+
+def put_docs(fake, docs):
+    for i, (name, text) in enumerate(docs):
+        base = f"derived/users/{OWNER}/Papers/files/{FOLDER}/upload-{i}"
+        fake.objects[f"{base}/chunks.jsonl"] = json.dumps({"doc_id": f"upload-{i}", "file_name": name, "text": text}) + "\n"
+
+
+def classifier_for(answers):
+    def ask(message):
+        for marker, rec in answers.items():
+            if marker in message:
+                return json.dumps(rec), {}
+        return json.dumps({"criterion": "none", "facts": []}), {}
+    return ask
+
+
+def test_any_eb1a_evidence_gets_its_own_section(monkeypatch):
+    fake = FakeS3()
+    monkeypatch.setattr(harness_job, "s3", fake)
+    fake.objects[KEY] = json.dumps({"folderIdentity": FOLDER, "folderName": "Evidence", "beneficiary": "Keshav Kaushik"})
+    put_docs(fake, [("paper.pdf", PAPER), ("award.pdf", AWARD), ("tribune.pdf", PRESS), ("invoice.pdf", OTHER)])
+    award = {"criterion": "awards", "document_type": "award certificate", "title": "Certificate of Excellence",
+             "issuer": "IEEE Computer Society", "date": "12 March 2023", "beneficiary_named": True,
+             "facts": [{"fact": "Received the Best Paper Award in 2023.", "quote": "received the Best Paper Award"},
+                       {"fact": "Won 5 awards.", "quote": "Best Paper Award"}],          # 5 is not in the text: dropped
+             "summary": "The IEEE Computer Society certifies a Best Paper Award (2023)."}
+    press = {"criterion": "published_material", "document_type": "press article", "title": "The Tribune",
+             "issuer": "The Tribune", "beneficiary_named": True,
+             "facts": [{"fact": "Profiled for tools against cyber crime.", "quote": "builds tools against cyber crime"}],
+             "summary": "A newspaper profile."}
+
+    def student(system, user):            # the article model answers for the paper only
+        return json.dumps(RECORD) if "Comparison of IoT" in user else "{}"
+
+    status = harness_job.run(BUCKET, KEY, student=student, writer=None, openalex=lambda d: False,
+                             classifier=classifier_for({"Certificate of Excellence": award, "The Tribune": press}))
+    assert status == "harness-document"
+    entry = index(fake)[0]
+    assert {k: v for k, v in entry["sections"].items() if k != "other"} == {"awards": 1, "published_material": 1, "scholarly_articles": 1}
+    assert entry["title"] == "EB-1A evidence summary — Keshav Kaushik" and entry["criterion"] == "Criteria i, iii, vi"
+    assert entry["extracted"] == {"articles": 1, "other": 3, "unread": 0}
+    assert entry["sections"].get("other") is None or entry["sections"]["other"] == 1      # the invoice is summarized
+    pdf = fake.uploads[f"users/{OWNER}/harness-documents/{entry['file']}"]
+    assert pdf[:4] == b"%PDF"
+
+
+def test_evidence_checks():
+    import evidence_document as ed
+    rec, _ = ed.check({"criterion": "awards", "title": "Certificate of Excellence", "beneficiary_named": True,
+                       "issuer": "Made-up Society", "facts": [{"fact": "Won in 2023", "quote": "invented quote"}],
+                       "summary": "Won 9 times."}, AWARD, "Keshav Kaushik")
+    assert rec["facts"] == [] and rec["issuer"] is None and rec["summary"] == ""
+    rec, _ = ed.check({"criterion": "awards", "beneficiary_named": True, "facts": []}, OTHER, "Keshav Kaushik")
+    assert rec["beneficiary_named"] is False                 # the name is not in the document
+    assert ed.check({"criterion": "lottery"}, AWARD, "K K")[0] is None
+
+
+BOOK = ("Organic Chemistry, Second Edition. Chapter 1: Structure and Bonding. Carbon forms four bonds. "
+        "Alkanes are saturated hydrocarbons with the formula CnH2n+2. ") * 8
+
+
+def test_any_document_no_name_no_question(monkeypatch):
+    """A chemistry book, no applicant name: still a document, headed by the book itself."""
+    fake = FakeS3()
+    monkeypatch.setattr(harness_job, "s3", fake)
+    fake.objects[KEY] = json.dumps({"folderIdentity": FOLDER, "folderName": "Chemistry", "beneficiary": ""})
+    put_docs(fake, [("organic.pdf", BOOK)])
+    book = {"criterion": "none", "document_type": "textbook", "title": "Organic Chemistry, Second Edition",
+            "beneficiary_named": False, "summary": "An introductory organic chemistry textbook; chapter 1 covers bonding.",
+            "facts": [{"fact": "Alkanes are saturated hydrocarbons.", "quote": "Alkanes are saturated hydrocarbons"}]}
+    status = harness_job.run(BUCKET, KEY, student=lambda s, u: "{}", openalex=lambda d: False,
+                             classifier=classifier_for({"Organic Chemistry": book}))
+    assert status == "harness-document"
+    entry = index(fake)[0]
+    assert entry["title"] == "Document summary — Organic Chemistry, Second Edition" and entry["criterion"] == "textbook"
+    assert entry["file"].startswith("harness-chemistry-") and entry["papers"] == 1

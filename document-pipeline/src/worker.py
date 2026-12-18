@@ -404,6 +404,8 @@ def handler(event, context):
     _context = context
     if "convert_pages" in event:          # a copy of the worker converting one page range
         return handle_convert_pages(event["convert_pages"])
+    if "warm_harness" in event:           # scheduled ping: keep the Harness model loaded in Bedrock
+        return harness_job.keep_warm()
     if "warm" in event:                   # scheduled keep-warm ping
         return handle_warm(event)
     failures, results = [], []

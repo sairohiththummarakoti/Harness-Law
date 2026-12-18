@@ -86,7 +86,7 @@ export async function handleHarnessDocuments(deps: HarnessDocumentsDeps): Promis
 
 export type HarnessRequestDeps = HarnessDocumentsDeps & { randomId?: () => string };
 
-/** POST { caseId, folderId, folderIds?, folderName, beneficiary }: start a Harness document for one evidence
+/** POST { caseId, folderId, folderIds?, folderName, beneficiary? }: start a Harness document for one evidence
  * folder (folderIds: that folder and its sub-folders, so a folder uploaded with its structure is read whole). */
 export async function handleHarnessRequest(request: Request, deps: HarnessRequestDeps): Promise<Response> {
   if (request.headers.get('origin') !== new URL(request.url).origin) return json({ error: 'This request did not originate from this app.', code: 'invalid_origin' }, 403);
@@ -101,7 +101,8 @@ export async function handleHarnessRequest(request: Request, deps: HarnessReques
   const folderId = body.folderId === null || body.folderId === undefined || body.folderId === '' ? null : body.folderId;
   const beneficiary = typeof body.beneficiary === 'string' ? body.beneficiary.normalize('NFC').replace(/\s+/g, ' ').trim() : '';
   if (!ID.test(caseId) || (folderId !== null && (typeof folderId !== 'string' || !ID.test(folderId)))) return json({ error: 'Choose a valid folder.', code: 'bad_request' }, 400);
-  if (beneficiary.length < 2 || beneficiary.length > 80 || !/^[\p{L}\p{M} .,'-]+$/u.test(beneficiary)) return json({ error: "Enter the applicant's name as printed on the papers.", code: 'bad_request' }, 400);
+  // optional: the profile name, used to find the applicant in bylines; without it the document still runs
+  const applicant = beneficiary.length <= 80 && /^[\p{L}\p{M} .,'-]*$/u.test(beneficiary) ? beneficiary : '';
   const folderName = typeof body.folderName === 'string' ? body.folderName.slice(0, 80) : '';
   const extra = Array.isArray(body.folderIds) ? body.folderIds.filter((id): id is string => typeof id === 'string' && ID.test(id)).slice(0, 50) : [];
   // Same folder identity the evidence uploads use (lib/evidence-storage.ts): sha256([case ID, folder ID]).
@@ -113,7 +114,7 @@ export async function handleHarnessRequest(request: Request, deps: HarnessReques
   const put = await presignS3PutUrl(deps.s3, { key, contentType: 'application/json', expiresInSeconds: 60, nowMs: deps.nowMs });
   const doFetch = deps.fetch ?? fetch;
   const saved = await doFetch(put.url, { method: 'PUT', headers: put.headers,
-    body: JSON.stringify({ requestId, folderIdentity, folderIdentities, folderName, beneficiary, requestedAt: new Date(deps.nowMs ?? Date.now()).toISOString() }) });
+    body: JSON.stringify({ requestId, folderIdentity, folderIdentities, folderName, beneficiary: applicant, requestedAt: new Date(deps.nowMs ?? Date.now()).toISOString() }) });
   if (!saved.ok) return json({ error: 'The request could not be sent. Please try again.', code: 'storage_error' }, 502);
   return json({ requestId }, 202);
 }

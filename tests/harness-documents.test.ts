@@ -68,7 +68,7 @@ test('a request writes one object under the signed-in user with the folder ident
   assert.equal(body.beneficiary, 'Keshav Kaushik');
 });
 
-test('requests need the same origin, a signed-in matching account and a real name', async () => {
+test('requests need the same origin, a signed-in matching account and a valid folder', async () => {
   const make = (headers: Record<string, string>, body: unknown) => new Request('https://app.example/api/evidence/harness-documents', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   const deps = { getUser: async () => ({ userId: 'u' }), s3: S3, fetch: (async () => new Response('')) as typeof fetch };
@@ -76,6 +76,6 @@ test('requests need the same origin, a signed-in matching account and a real nam
   assert.equal((await handleHarnessRequest(make({ origin: 'https://evil.example' }, good), deps)).status, 403);
   assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, good), { ...deps, getUser: async () => null })).status, 401);
   assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example', 'X-Harness-Account': 'other' }, good), deps)).status, 401);
-  assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, { ...good, beneficiary: '<script>' }), deps)).status, 400);
+  assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, { ...good, beneficiary: '' }), deps)).status, 202);   // no name: still runs
   assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, { ...good, folderId: '../x' }), deps)).status, 400);
 });
