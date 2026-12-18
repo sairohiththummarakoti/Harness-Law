@@ -320,3 +320,29 @@ def test_stopped_before_it_started(monkeypatch):
     setup(fake)
     fake.objects[KEY[:-5] + ".cancel"] = "{}"
     assert harness_job.run(BUCKET, KEY, student=lambda s, u: json.dumps(RECORD), openalex=lambda d: False) == "harness-stopped"
+
+
+def test_v2_one_model_does_everything(monkeypatch):
+    """HARNESS_CLASSIFIER=harness and HARNESS_WRITER=harness: every call goes to the Harness model."""
+    fake = FakeS3()
+    monkeypatch.setattr(harness_job, "s3", fake)
+    monkeypatch.setattr(harness_job, "CLASSIFIER", "harness")
+    monkeypatch.setattr(harness_job, "WRITER", "harness")
+    fake.objects[KEY] = json.dumps({"folderIdentity": FOLDER, "folderName": "Evidence", "beneficiary": "Keshav Kaushik"})
+    put_docs(fake, [("paper.pdf", PAPER), ("award.pdf", AWARD)])
+    award = {"criterion": "awards", "document_type": "award certificate", "title": "Certificate of Excellence",
+             "beneficiary_named": True, "facts": [{"fact": "Best Paper Award.", "quote": "received the Best Paper Award"}],
+             "summary": "A Best Paper Award."}
+    systems = []
+
+    def model(system, user, max_tokens=1500):
+        systems.append(system[:40])
+        if system.startswith("You read one research paper"):
+            return json.dumps(RECORD) if "Comparison of IoT" in user else "{}"
+        if system.startswith("You sort evidence"):
+            return json.dumps(award)
+        return json.dumps({"authorship": "Keshav Kaushik is the second of three authors of this article in Processes.",
+                           "scholarly_work": "The study compares protocols and reports how they behave under attack."})
+    assert harness_job.run(BUCKET, KEY, student=model, openalex=lambda d: False) == "harness-document"
+    assert {s[:20] for s in systems} == {"You read one researc", "You sort evidence fo", "You draft one articl"}
+    assert index(fake)[0]["sections"] == {"awards": 1, "scholarly_articles": 1}

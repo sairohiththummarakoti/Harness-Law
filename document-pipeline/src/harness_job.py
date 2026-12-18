@@ -43,7 +43,7 @@ HARNESS_MODEL_ARN = os.environ.get("HARNESS_MODEL_ARN", "")
 # "could not be read", and the paragraphs are built by code from the record. Set a Bedrock model ID
 # (e.g. us.amazon.ergo-1.0) to bring back the teacher fallback or a model writer.
 TEACHER = os.environ.get("HARNESS_TEACHER", "none")
-# sorts every non-article document to its EB-1A criterion (until the Harness model learns this task)
+# sorts every non-article document to its EB-1A criterion; "harness" = the Harness model itself (v2)
 CLASSIFIER = os.environ.get("HARNESS_CLASSIFIER", os.environ.get("LLM_MODEL_ID", "qwen.qwen3-235b-a22b-2507-v1:0"))
 WRITER = os.environ.get("HARNESS_WRITER", "plain")
 WORKERS = int(os.environ.get("HARNESS_WORKERS", "8"))
@@ -236,7 +236,9 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
             student = harness_model(HARNESS_MODEL_ARN)
         if teacher is None and TEACHER not in ("", "none"):
             teacher = make_pairs.bedrock_teacher(TEACHER, REGION, 16000, article.TEACHER_PROMPT)
-        if classifier is None and CLASSIFIER not in ("", "none"):
+        if classifier is None and CLASSIFIER == "harness" and student:          # Harness model v2: one model for all
+            classifier = lambda m: (student(ed.CLASSIFY_PROMPT, m, 1500), {})  # noqa: E731
+        elif classifier is None and CLASSIFIER not in ("", "none", "harness"):
             classifier = make_pairs.bedrock_teacher(CLASSIFIER, REGION, 2000, ed.CLASSIFY_PROMPT)
         if openalex is None:
             openalex = openalex_retracted
@@ -285,7 +287,9 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
         checkpoint()
         set_status(bucket, owner, entry)
 
-        if writer is None and WRITER not in ("", "plain", "none"):
+        if writer is None and WRITER == "harness" and student:
+            writer = lambda m: (student(hd.WRITER_PROMPT, m, 800), {})  # noqa: E731
+        elif writer is None and WRITER not in ("", "plain", "none", "harness"):
             writer = make_pairs.bedrock_teacher(WRITER, REGION, 8000, hd.WRITER_PROMPT)
         if writer and remaining_ms() / 1000 > RESERVE_SECONDS:     # optional model-written article paragraphs
             with ThreadPoolExecutor(max_workers=WORKERS) as pool:
