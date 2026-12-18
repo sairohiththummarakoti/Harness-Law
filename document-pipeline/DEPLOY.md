@@ -223,8 +223,10 @@ and counts; never the question or document text. Filter one user: `aws logs filt
 
 In the portal, a folder's menu (or the button inside an open folder) has **Create Harness document**.
 It writes `users/<owner>/harness-requests/<id>.json`; the users/ notification brings it to evidence-worker,
-which runs `src/harness_job.py`: Harness model (Bedrock imported model) per paper, Ergo when a record fails
-the checks, OpenAlex retraction check, then the PDF on the portal's Harness document page.
+which runs `src/harness_job.py`: per document, the Harness model (Bedrock imported model) reads it as a scholarly
+article; anything else is sorted to its EB-1A criterion by `HARNESS_CLASSIFIER` (default: the RAG model,
+`LLM_MODEL_ID`). The PDF (`distill/evidence_document.py`) has one section per criterion found, with its own
+heading, and lands on the portal's Harness document page. Applicant name = Your profile -> Full name.
 
 One-time setup (evidence-worker):
 
@@ -240,5 +242,20 @@ python3 -c "import json,sys; v=json.load(open('/tmp/env.json')) or {}; v['HARNES
 aws lambda update-function-configuration --function-name evidence-worker --region $REGION --environment file:///tmp/env.json --query '[Timeout,Environment.Variables.HARNESS_MODEL_ARN]'
 ```
 
-Optional environment variables: `HARNESS_TEACHER` / `HARNESS_WRITER` (default `us.amazon.ergo-1.0`), `HARNESS_WORKERS` (8),
-`OPENALEX_API_KEY`. Without `HARNESS_MODEL_ARN` every paper goes to Ergo.
+Defaults are Harness model only: no Ergo fallback (`HARNESS_TEACHER=none`; a record that fails the checks is
+listed as "could not be read") and paragraphs built by code from the record (`HARNESS_WRITER=plain`). Set either
+to a Bedrock model ID (e.g. `us.amazon.ergo-1.0`) to bring Ergo back. Also `HARNESS_WORKERS` (8), `OPENALEX_API_KEY`.
+
+Keep the Harness model loaded (Bedrock unloads an idle imported model; loading again takes 2-3 minutes).
+A ping every 4 minutes during working hours (cron in UTC: 03:00-17:59 = 08:30-23:29 IST). Bedrock bills an
+imported model per 5-minute window while it is loaded, so the schedule sets the cost: check the model's CMUs with
+`aws bedrock get-imported-model --model-identifier harness-model-v1` and the per-CMU rate on the Bedrock pricing page.
+
+```bash
+FN=$(aws lambda get-function --function-name evidence-worker --region $REGION --query Configuration.FunctionArn --output text)
+RULE=$(aws events put-rule --name harness-model-warm --region $REGION --schedule-expression "cron(0/4 3-17 * * ? *)" --query RuleArn --output text)
+aws lambda add-permission --function-name evidence-worker --region $REGION --statement-id harness-model-warm \
+  --action lambda:InvokeFunction --principal events.amazonaws.com --source-arn "$RULE"
+aws events put-targets --rule harness-model-warm --region $REGION --targets "Id=warm,Arn=$FN,Input='{\"warm_harness\":true}'"
+# stop it: aws events disable-rule --name harness-model-warm --region $REGION
+```

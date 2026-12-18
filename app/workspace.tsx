@@ -466,14 +466,14 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     const folders = stateRef.current.folders ?? [];
     // the folder and every folder inside it (a folder upload keeps its sub-folders)
     const folderIds = folders.filter(item => folderTrail(folders, item.id).some(parent => parent.id === folder.id)).map(item => item.id).slice(0, 50);
-    const name = window.prompt(`Create a Harness document from the papers in "${folder.name}".\n\nApplicant's name as printed on the papers:`, stateRef.current.profile.fullName || "")?.trim();
-    if (!name) return;
+    // No questions: the applicant is the workspace's own profile (may be empty; the document adapts).
+    const name = (stateRef.current.profile.fullName || "").trim();
     try {
       const response = await fetch("/api/evidence/harness-documents", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Harness-Account": user.userId }, body: JSON.stringify({ caseId: stateRef.current.id, folderId: folder.id, folderIds, folderName: folder.name, beneficiary: name }) });
       const body = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(body.error || "The Harness document could not be requested.");
       setHarnessRequests(count => count + 1);
-      notify("Harness is preparing the document from this folder. It appears under Harness document, usually within a few minutes.");
+      notify("Harness is sorting this folder's evidence by EB-1A criterion. The document appears under Harness document shortly.");
       navigate("harness");
     } catch (failure) { notify(failure instanceof Error ? failure.message : "The Harness document could not be requested."); }
   }

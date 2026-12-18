@@ -8,7 +8,7 @@ type Doc = {
   status?: "ready" | "processing" | "failed"; requestId?: string; folder?: string; progress?: string; error?: string;
 };
 
-/** Documents Harness prepared from the applicant's own evidence, e.g. the authorship section.
+/** Documents Harness prepared from the applicant's own evidence: one section per EB-1A criterion found.
  * New ones are requested from a folder's menu in the Evidence library ("Create Harness document"). */
 export function HarnessDocuments({ userId, isSample, pending = 0 }: { userId: string; isSample: boolean; pending?: number }) {
   const [docs, setDocs] = useState<Doc[] | null>(null);
@@ -50,13 +50,13 @@ export function HarnessDocuments({ userId, isSample, pending = 0 }: { userId: st
     {docs === null && !error && <div className="panel"><div className="panel-body"><Loader2 size={18} className="spin" /> Loading…</div></div>}
     {docs && docs.length === 0 && !waiting && <div className="panel"><div className="panel-body">
       <FileText size={22} /><h3>No Harness documents yet</h3>
-      <p className="field-help">In the Evidence library, open the menu (…) of the folder that holds the applicant&apos;s papers and choose <strong>Create Harness document</strong>. The PDF appears here when it is ready, usually within a few minutes.</p></div></div>}
+      <p className="field-help">In the Evidence library, open a folder of evidence (papers, awards, press, letters…) and choose <strong>Create Harness document</strong>. Harness sorts each document to its EB-1A criterion and the PDF appears here, usually within a minute or two.</p></div></div>}
     {docs && docs.length > 0 && <div className="panel"><div className="composition-options">{docs.map((doc, i) =>
       <div className="option-row" key={doc.requestId || doc.file || i}>
         <span className="option-label">{doc.status === "processing" ? <Loader2 size={18} className="spin" /> : doc.status === "failed" ? <AlertCircle size={18} /> : <FileText size={18} />}<span><strong>{doc.title}</strong>
           <small>{doc.status === "processing" ? [doc.folder ? `Folder ${doc.folder}` : "", doc.progress || "Preparing…"].filter(Boolean).join(" · ")
             : doc.status === "failed" ? doc.error || "Harness could not prepare this document."
-            : [doc.criterion, doc.papers ? `${doc.papers} papers` : "", doc.pages ? `${doc.pages} pages` : "", doc.createdAt ? new Date(doc.createdAt).toLocaleString() : ""].filter(Boolean).join(" · ")}</small></span></span>
+            : [doc.criterion, doc.papers ? `${doc.papers} ${doc.papers === 1 ? "exhibit" : "exhibits"}` : "", doc.pages ? `${doc.pages} pages` : "", doc.createdAt ? new Date(doc.createdAt).toLocaleString() : ""].filter(Boolean).join(" · ")}</small></span></span>
         {(!doc.status || doc.status === "ready") && <span className="inline-actions">
           <a className="button secondary small" href={doc.viewUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />Open</a>
           <a className="button secondary small" href={doc.downloadUrl}><ArrowDownToLine size={14} />Download</a>

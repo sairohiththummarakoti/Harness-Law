@@ -21,7 +21,7 @@ ENV HOME=/tmp HF_HOME=/tmp/hf XDG_CACHE_HOME=/tmp/cache OMP_NUM_THREADS=4
 
 COPY src/ ${LAMBDA_TASK_ROOT}/
 # Harness document from a portal folder (src/harness_job.py) reuses the distill code
-COPY distill/article.py distill/labels.py distill/make_pairs.py distill/harness_document.py ${LAMBDA_TASK_ROOT}/
+COPY distill/article.py distill/labels.py distill/make_pairs.py distill/harness_document.py distill/evidence_document.py ${LAMBDA_TASK_ROOT}/
 
 # Build fails if conversion or chunking loses content.
 COPY tests/ /opt/tests/
