@@ -107,31 +107,34 @@ async function start(req: Parsed, userId: string, deps: EvidenceStorageDependenc
   if (row.deletedAt) { await cleanDeletedUpload(row, deps); return error('This upload was deleted.', 410, 'file_deleted'); }
   if (!matchesUpload(row, req.name, req.size, req.sha256, null) || !row.objectKey.startsWith('s3:')) return error('This upload attempt belongs to a different file. Choose the file again.', 409, 'upload_id_conflict');
   if (row.metadata.storageVersion) return json({ uploaded: true });          // a retry after the bytes arrived
-  const put = await presignEvidencePutUrl(direct.s3, { key: row.objectKey.slice(3), sha256Hex: req.sha256, expiresInSeconds: 900, nowMs: direct.nowMs });
+  // HARNESS_S3_ACCELERATE=true (and Transfer Acceleration on the bucket): the browser uploads to the nearest AWS edge
+  const put = await presignEvidencePutUrl(direct.accelerate ? { ...direct.s3, accelerate: true } : direct.s3, { key: row.objectKey.slice(3), sha256Hex: req.sha256, expiresInSeconds: 900, nowMs: direct.nowMs });
   return json({ uploadUrl: put.url, headers: put.headers, expiresInSeconds: put.expiresInSeconds });
-}
-
-function base64ToHex(value: string): string {
-  try { return Array.from(atob(value), c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(''); } catch { return ''; }
 }
 
 async function verifyStored(row: EvidenceObjectRow, req: Parsed, deps: EvidenceStorageDependencies): Promise<{ version: string } | Response> {
   const direct = deps.direct!, doFetch = direct.fetch ?? fetch, key = row.objectKey.slice(3);
   const head = await presignS3HeadUrl(direct.s3, { key, nowMs: direct.nowMs });
-  const res = await doFetch(head.url, { method: 'HEAD', headers: head.headers });
-  if (res.status === 404 || res.status === 403) return error('The file has not reached storage yet. Retry this file.', 409, 'upload_missing');
-  if (!res.ok) return error('Storage could not confirm the file. Retry this file.', 503, 'upload_failed');
+  const res = await doFetch(head.url, { method: 'HEAD' });
+  if (res.status === 404) return error('The file has not reached storage yet. Retry this file.', 409, 'upload_missing');
+  if (!res.ok) {
+    console.error('[evidence-direct-upload] HEAD', res.status, res.headers.get('x-amz-request-id'));
+    return error(`Storage could not confirm the file (S3 ${res.status}). Retry this file.`, 503, 'upload_failed');
+  }
   const version = res.headers.get('x-amz-version-id') || '';
-  const checksum = res.headers.get('x-amz-checksum-sha256');
-  if (Number(res.headers.get('content-length')) !== req.size || res.headers.get('x-amz-meta-sha256') !== req.sha256
-      || (checksum && base64ToHex(checksum) !== req.sha256) || !version || version === 'null')
+  if (Number(res.headers.get('content-length')) !== req.size || res.headers.get('x-amz-meta-sha256') !== req.sha256 || !version || version === 'null')
     return error('The stored file did not match the upload. Choose the file again.', 422, 'integrity_failure');
   // Same content checks as classic uploads: text formats are read whole (they are at most 20 MB).
   const ext = req.name.split('.').pop()?.toLowerCase() || '';
   const whole = TEXT_EXTENSIONS.includes(ext);
-  const get = await presignS3GetUrl(direct.s3, { key, versionId: version, expiresInSeconds: 60, nowMs: direct.nowMs });
+  const get = await presignS3GetUrl(direct.s3, { key, expiresInSeconds: 60, nowMs: direct.nowMs });
   const bytesRes = await doFetch(get.url, whole ? {} : { headers: { Range: `bytes=0-${Math.min(req.size, SNIFF_BYTES) - 1}` } });
-  if (!bytesRes.ok) return error('Storage could not confirm the file. Retry this file.', 503, 'upload_failed');
+  if (!bytesRes.ok) {
+    console.error('[evidence-direct-upload] GET', bytesRes.status, bytesRes.headers.get('x-amz-request-id'));
+    return error(`Storage could not confirm the file (S3 read ${bytesRes.status}). Retry this file.`, 503, 'upload_failed');
+  }
+  const readVersion = bytesRes.headers.get('x-amz-version-id');
+  if (readVersion && readVersion !== version) return error('The stored file changed during the upload. Choose the file again.', 409, 'integrity_failure');
   const bytes = new Uint8Array(await bytesRes.arrayBuffer());
   if (whole && bytes.length > MAX_FILE_BYTES) return error('Text documents must be 20 MB or smaller.', 413, 'file_too_large');
   const issue = validateUploadedFileBytes(bytes, req.name);

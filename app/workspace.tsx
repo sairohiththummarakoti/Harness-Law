@@ -389,7 +389,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
       if (dirty.current) { await persist(); if (dirty.current) throw new Error("Your folder structure could not be saved. Resolve the save message, then retry."); }
       const batch = `${++uploadBatch.current}`;
       if (!replacementSourceId) setPendingUploads(plan.entries.map((entry, index) => ({ key: `${batch}:${index}`, name: entry.file.name, folderId: entry.folderId ?? null, bytes: entry.file.size, status: "queued" })));
-      let direct = !replacementSourceId;            // new files: straight to S3, several at once
+      let direct = !replacementSourceId;            // new files: straight to S3, 10 at once
       if (direct) {
         const queue = [...plan.entries.entries()], failures: { index: number; error: unknown }[] = [];
         const worker = async () => {
@@ -408,7 +408,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
           }
         };
         setUploadProgress(`Uploading ${plan.entries.length} ${plan.entries.length === 1 ? "file" : "files"}…`);
-        await Promise.all(Array.from({ length: Math.min(4, plan.entries.length) }, worker));
+        await Promise.all(Array.from({ length: Math.min(10, plan.entries.length) }, worker));   // 10 files at once
         if (failures.length) {
           failedFiles.current.push(...failures.map(item => plan.entries[item.index].file));
           setUploadError(`${failures.length} ${failures.length === 1 ? "file was" : "files were"} not saved: ${evidenceFailure(failures[0].error)}`);

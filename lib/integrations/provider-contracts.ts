@@ -23,6 +23,8 @@ export interface S3Config {
   secretAccessKey: string;
   sessionToken?: string;
   endpoint?: string;
+  /** S3 Transfer Acceleration (bucket setting): browser uploads go to the nearest AWS edge first. */
+  accelerate?: boolean;
   /** Amazon S3 bucket versioning is required by default. */
   requireVersionId?: boolean;
 }
