@@ -113,9 +113,22 @@ def download(s, url, path):
     return None
 
 
+def name_variants(name):
+    """Letters-only forms of a researcher's name as bylines print it: "Ashok Kumar Das" ->
+    ashokkumardas, ashokdas, akdas, adas, dasashok, dasa, ... (surname alone is too weak: Khan, Das)."""
+    parts = [re.sub(r"[^a-z]", "", p) for p in name.lower().replace("-", " ").split()]
+    parts = [p for p in parts if p]
+    if len(parts) < 2:
+        return {parts[0]} if parts else set()
+    first, last, middle = parts[0], parts[-1], parts[1:-1]
+    initials = "".join(p[0] for p in parts[:-1])
+    return {first + last, "".join(parts), first[0] + last, initials + last,
+            last + first, last + first[0], last + initials}
+
+
 def surname_in_pdf(path, name):
-    """True if the researcher's surname is in the PDF text, False if not, None if it can't be read.
-    OpenAlex sometimes merges different people with the same name (Keshav: a medical namesake)."""
+    """True if the researcher's name (first name or initials + surname) is in the PDF text, False if
+    not, None if it can't be read. OpenAlex sometimes merges different people with the same name."""
     try:
         import pymupdf
     except ImportError:
@@ -124,8 +137,8 @@ def surname_in_pdf(path, name):
         text = " ".join(pg.get_text() for pg in pymupdf.open(path)).lower()
     except Exception:  # noqa: BLE001
         return None
-    surname = re.sub(r"[^a-z]", "", (name.split() or [""])[-1].lower())
-    return bool(surname) and surname in re.sub(r"[^a-z]", "", text)
+    text = re.sub(r"[^a-z]", "", text)
+    return any(v in text for v in name_variants(name))
 
 
 def collect_one(s, args, ids, name, out):
@@ -136,6 +149,7 @@ def collect_one(s, args, ids, name, out):
     types = set(args.types.split(",")) if args.types else None
     print(f"{name}: {len(rows)} works listed")
     got = sum(1 for r in rows if (out / "pdfs" / filename(r)).exists())
+    name_fails = 0
     for r in rows:
         path = out / "pdfs" / filename(r)
         if path.exists():
@@ -150,6 +164,8 @@ def collect_one(s, args, ids, name, out):
             r["status"] = "manual: no open-access PDF"
         elif args.max_downloads and got >= args.max_downloads:
             r["status"] = "skipped: max downloads reached"
+        elif args.check_name and got == 0 and name_fails >= 8:
+            r["status"] = "skipped: profile looks like someone else (first 8 PDFs lack the name)"
         else:
             try:
                 err = download(s, r["pdf_url"], path)
@@ -159,6 +175,7 @@ def collect_one(s, args, ids, name, out):
                 (out / "not-theirs").mkdir(exist_ok=True)
                 path.rename(out / "not-theirs" / path.name)
                 err = "name not in PDF (moved to not-theirs/)"
+                name_fails += 1
             r["status"], r["file"] = (f"manual: {err}", "") if err else ("downloaded", path.name)
             got += not err
             print(f"  [{r['n']:3d}/{len(rows)}] {r['status'][:40]:40s} {r['title'][:60]}")
@@ -206,21 +223,30 @@ def main(argv=None):
             ids, name = [args.author_id] + args.extra_author_id, a.get("display_name", "")
         return collect_one(s, args, ids, name, out)
 
-    manifest = []
     with open(Path(args.candidates).expanduser(), encoding="utf-8") as f:
         people = list(csv.DictReader(f))
+    out.mkdir(parents=True, exist_ok=True)
+    mpath = out / "manifest.csv"
+    manifest = {}
+    if mpath.exists():                                  # keep researchers finished in an earlier run
+        with open(mpath, encoding="utf-8") as f:
+            manifest = {r["author_id"]: r for r in csv.DictReader(f)}
     for p in people:
         folder = out / slug(p["name"], 40).lower()
         rows = collect_one(s, args, [p["author_id"]], p["name"], folder)
-        manifest.append({"case": "training-" + slug(p["name"], 30).lower(), "beneficiary": p["name"],
-                         "author_id": p["author_id"], "folder": str(folder),
-                         "pdfs": sum(r["status"] == "downloaded" for r in rows)})
-    with open(out / "manifest.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(manifest[0]))
-        w.writeheader()
-        w.writerows(manifest)
-    print(f"\n{len(manifest)} researchers, {sum(m['pdfs'] for m in manifest)} PDFs -> {out / 'manifest.csv'}")
-    return manifest
+        n = sum(r["status"] == "downloaded" for r in rows)
+        if n:
+            manifest[p["author_id"]] = {"case": "training-" + slug(p["name"], 30).lower(), "beneficiary": p["name"],
+                                        "author_id": p["author_id"], "folder": str(folder), "pdfs": n}
+        else:
+            manifest.pop(p["author_id"], None)
+        with open(mpath, "w", newline="", encoding="utf-8") as f:   # written after every researcher
+            w = csv.DictWriter(f, fieldnames=["case", "beneficiary", "author_id", "folder", "pdfs"])
+            w.writeheader()
+            w.writerows(manifest.values())
+    total = sum(int(m["pdfs"]) for m in manifest.values())
+    print(f"\n{len(manifest)} researchers, {total} PDFs -> {mpath}")
+    return list(manifest.values())
 
 
 if __name__ == "__main__":

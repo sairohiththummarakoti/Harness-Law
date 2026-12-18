@@ -49,7 +49,9 @@ OUT = Path(__file__).resolve().parent / "out"
 def s3_chunk_files(case=None, user_id=None, bucket=BUCKET):
     """Keys of every derived chunks.jsonl, optionally for one case and/or user."""
     import boto3
-    s3 = boto3.client("s3", region_name=REGION)
+    from botocore.config import Config
+    s3 = boto3.client("s3", region_name=REGION, config=Config(
+        retries={"max_attempts": 10, "mode": "adaptive"}, connect_timeout=10, read_timeout=60))
     prefix = f"derived/users/{user_id}/" if user_id else "derived/users/"
     keys = []
     for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
@@ -83,6 +85,18 @@ def furniture_for(chunks, bucket):
     return out
 
 
+def s3_read(s3, bucket, key, attempts=5):
+    """Read an S3 object, retrying a dropped connection (home Wi-Fi resets) with a short back-off."""
+    for i in range(attempts):
+        try:
+            return s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
+        except Exception as e:  # noqa: BLE001  (ResponseStreamingError, ConnectionReset, timeouts)
+            if i == attempts - 1 or "ExpiredToken" in str(e) or "LoginRefreshRequired" in type(e).__name__:
+                raise
+            print(f"  ! network error reading {key.rsplit('/', 3)[-2]}: {type(e).__name__}; retrying")
+            time.sleep(2 * (i + 1))
+
+
 def load_chunks(args):
     chunks = []
     for path in args.chunks or []:
@@ -92,7 +106,13 @@ def load_chunks(args):
         print(f"Found {len(keys)} chunk files in s3://{args.bucket}/derived/ "
               f"(case={args.case or 'any'}, user={args.user_id or 'any'})")
         for k in keys:
-            body = s3.get_object(Bucket=args.bucket, Key=k)["Body"].read().decode("utf-8")
+            try:
+                body = s3_read(s3, args.bucket, k)
+            except Exception as e:  # noqa: BLE001  (network still down: skip, the next run picks it up)
+                if "Expired" in str(e) or "LoginRefresh" in type(e).__name__:
+                    raise
+                print(f"  ! skipped one paper (network): {type(e).__name__}; run again later to include it")
+                continue
             chunks += read_jsonl(body)
     return [c for c in chunks if len((c.get("text") or "").strip()) >= args.min_chars]
 

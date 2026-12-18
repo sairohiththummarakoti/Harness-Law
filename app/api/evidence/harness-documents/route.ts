@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { getAppUser } from '@/app/auth';
 import { loadIntegrationConfig } from '@/lib/integrations/config';
-import { handleHarnessDocuments } from '@/lib/harness-documents';
+import { handleHarnessDocuments, handleHarnessRequest } from '@/lib/harness-documents';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,4 +19,9 @@ function s3Config() {
 export async function GET() {
   const user = await getAppUser();
   return handleHarnessDocuments({ getUser: async () => user, s3: s3Config() });
+}
+
+export async function POST(request: Request) {
+  const user = await getAppUser();
+  return handleHarnessRequest(request, { getUser: async () => user, s3: s3Config() });
 }

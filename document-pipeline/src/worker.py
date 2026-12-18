@@ -26,6 +26,7 @@ import boto3
 
 import chunker
 import evidence_paths as paths
+import harness_job
 import indexer
 import settings
 
@@ -298,6 +299,8 @@ def process(bucket, key, size=None, event_time=None):
     """Returns a short status string. Raises on errors that are worth retrying."""
     global _cold
     started = time.time()
+    if harness_job.is_request(key):           # portal: "Create Harness document" for one folder
+        return harness_job.run(bucket, key, remaining_ms=_remaining_ms)
     info = paths.parse_upload_key(key)
     if info is None:
         return "skipped"                      # derived files, healthchecks, other prefixes
@@ -389,7 +392,16 @@ def process(bucket, key, size=None, event_time=None):
             os.remove(local)
 
 
+_context = None
+
+
+def _remaining_ms():
+    return _context.get_remaining_time_in_millis() if _context else 900_000
+
+
 def handler(event, context):
+    global _context
+    _context = context
     if "convert_pages" in event:          # a copy of the worker converting one page range
         return handle_convert_pages(event["convert_pages"])
     if "warm" in event:                   # scheduled keep-warm ping

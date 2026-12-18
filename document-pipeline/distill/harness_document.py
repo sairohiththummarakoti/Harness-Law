@@ -58,6 +58,9 @@ Return JSON only: {"authorship": "...", "scholarly_work": "..."}
 """
 
 NUM = re.compile(r"\d+(?:\.\d+)?")
+# built-in PDF fonts (no TrueType font on the machine, e.g. in Lambda) only cover Latin-1
+ASCII = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": " - ",
+                       "\u2026": "...", "\u2022": "-", "\u00a0": " ", "\u2212": "-", "\u2010": "-", "\u2011": "-"})
 
 
 # ------------------------------------------------------------------ select
@@ -200,7 +203,7 @@ def make_pdf(use, skip, name, out_path):
 
     def clean(t):
         t = str(t or "")
-        return t if fonts else t.encode("latin-1", "replace").decode("latin-1")
+        return t if fonts else t.translate(ASCII).encode("latin-1", "replace").decode("latin-1")
 
     def h1(t):
         pdf.set_font(F, "B", 17)
