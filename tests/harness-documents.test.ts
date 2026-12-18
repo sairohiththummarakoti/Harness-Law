@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleHarnessDocuments, handleHarnessRequest, harnessPrefix } from '../lib/harness-documents.ts';
+import { handleHarnessAction, handleHarnessDocuments, handleHarnessOpen, handleHarnessRequest, harnessPrefix } from '../lib/harness-documents.ts';
 import { sha256Hex } from '../lib/evidence-ask.ts';
 
 const S3 = { bucket: 'harnesslaw-prod-evidence', region: 'us-east-2', accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'secret' } as never;
@@ -22,7 +22,15 @@ test('lists only the signed-in user\'s documents with presigned links', async ()
   assert.equal(await harnessPrefix('google:alice'), `users/${owner}/harness-documents`);
   assert.ok(requested[0].includes(`/users/${owner}/harness-documents/index.json`));
   assert.deepEqual(body.documents.map(d => d.file), ['authorship-2026-12-16.pdf']);
-  assert.ok(body.documents[0].viewUrl.includes('inline') && body.documents[0].downloadUrl.includes('attachment'));
+  assert.equal(body.documents[0].viewUrl, '/api/evidence/harness-documents?file=authorship-2026-12-16.pdf&mode=view');   // signed on click
+  const open = await handleHarnessOpen(new Request('https://app.example' + body.documents[0].viewUrl), { getUser: async () => ({ userId: 'google:alice' }), s3: S3 });
+  assert.equal(open.status, 302);
+  const location = open.headers.get('Location')!;
+  assert.ok(location.includes(`/users/${owner}/harness-documents/authorship-2026-12-16.pdf`) && location.includes('inline') && location.includes('X-Amz-Expires=300'));
+  const download = await handleHarnessOpen(new Request('https://app.example' + body.documents[0].downloadUrl), { getUser: async () => ({ userId: 'google:alice' }), s3: S3 });
+  assert.ok(download.headers.get('Location')!.includes('attachment'));
+  assert.equal((await handleHarnessOpen(new Request('https://app.example/api/evidence/harness-documents?file=../x.pdf&mode=view'), { getUser: async () => ({ userId: 'u' }), s3: S3 })).status, 400);
+  assert.equal((await handleHarnessOpen(new Request('https://app.example/api/evidence/harness-documents?file=a.pdf&mode=view'), { getUser: async () => null, s3: S3 })).status, 401);
 });
 
 test('no index yet means an empty list; signed out is 401', async () => {
@@ -46,7 +54,7 @@ test('processing and failed requests are listed without links; a stuck one turns
   assert.equal(docs[0].viewUrl, '');
   assert.equal(docs[0].progress, 'Reading 12 papers');
   assert.match(docs[1].error!, /stopped/);
-  assert.ok(docs[3].viewUrl.includes('authorship-k.pdf'));
+  assert.ok(docs[3].viewUrl.includes('file=authorship-k.pdf'));
 });
 
 test('a request writes one object under the signed-in user with the folder identities', async () => {
@@ -78,4 +86,28 @@ test('requests need the same origin, a signed-in matching account and a valid fo
   assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example', 'X-Harness-Account': 'other' }, good), deps)).status, 401);
   assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, { ...good, beneficiary: '' }), deps)).status, 202);   // no name: still runs
   assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, { ...good, folderId: '../x' }), deps)).status, 400);
+});
+
+test('stop marks the running request and writes the cancel marker; remove drops finished rows only', async () => {
+  const owner = await sha256Hex('u');
+  let index = { documents: [
+    { requestId: 'aaaaaaaa-1', status: 'processing', title: 'Running', progress: 'Reading 3 documents' },
+    { requestId: 'bbbbbbbb-2', status: 'failed', title: 'Failed' },
+    { file: 'harness-k.pdf', status: 'ready', title: 'Ready' }] } as { documents: Record<string, unknown>[] };
+  const puts: string[] = [];
+  const fakeFetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') { puts.push(url.split('?')[0]); if (url.includes('index.json')) index = JSON.parse(String(init.body)); return new Response(''); }
+    return Response.json(index);
+  }) as typeof fetch;
+  const call = (body: unknown) => handleHarnessAction(new Request('https://app.example/api/evidence/harness-documents', {
+    method: 'PATCH', headers: { origin: 'https://app.example', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    { getUser: async () => ({ userId: 'u' }), s3: S3, fetch: fakeFetch });
+  assert.equal((await call({ action: 'stop', requestId: 'aaaaaaaa-1' })).status, 200);
+  assert.ok(puts[0].endsWith(`/users/${owner}/harness-requests/aaaaaaaa-1.cancel`));
+  assert.equal(index.documents[0].status, 'cancelled');
+  assert.equal((await call({ action: 'remove', requestId: 'bbbbbbbb-2' })).status, 200);
+  assert.equal((await call({ action: 'remove', file: 'harness-k.pdf' })).status, 200);
+  assert.deepEqual(index.documents.map(d => d.title), ['Running']);          // the stopped row stays until removed
+  assert.equal((await call({ action: 'stop', requestId: '../../x' })).status, 400);
+  assert.equal((await call({ action: 'remove', file: '../other.pdf' })).status, 400);
 });

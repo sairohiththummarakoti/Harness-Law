@@ -50,7 +50,7 @@ export const intakeSchema=z.object({
     const error=intakeCompletionError(answers,value.version);if(error)issue(error);
   }
 });
-export const evidenceSchema=z.object({id,folderId:id.nullable().optional(),name:short,version:revision,status:processing,language:short,pages:z.number().int().min(0).max(10000),bytes:z.number().int().min(0).max(20*1024*1024),kind:short,excerpt:text,associations:z.array(z.object({criterion,status:z.enum(['proposed','confirmed','removed']),actor:short,revision}).strict()).max(10),exhibit:short,uploadedAt:timestamp,sample:z.boolean(),objectId:id.optional(),issue:short.optional(),previousVersions:z.array(z.object({version:revision,name:short,excerpt:text,status:processing,at:timestamp}).strict()).max(100).optional()}).strict();
+export const evidenceSchema=z.object({id,folderId:id.nullable().optional(),name:short,version:revision,status:processing,language:short,pages:z.number().int().min(0).max(10000),bytes:z.number().int().min(0).max(100*1024*1024),kind:short,excerpt:text,associations:z.array(z.object({criterion,status:z.enum(['proposed','confirmed','removed']),actor:short,revision}).strict()).max(10),exhibit:short,uploadedAt:timestamp,sample:z.boolean(),objectId:id.optional(),issue:short.optional(),previousVersions:z.array(z.object({version:revision,name:short,excerpt:text,status:processing,at:timestamp}).strict()).max(100).optional()}).strict();
 export const caseSchema=z.object({
   id,name:short,mode:z.enum(['sample','personal']),revision,
   profile:z.object({fullName:short,preferredName:short,email:short,phone:short,country:short,address:text,priorNames:text,confirmed:z.boolean()}).strict(),
@@ -68,6 +68,11 @@ export const caseSchema=z.object({
 export const saveSchema=z.object({state:caseSchema,expectedRevision:revision}).strict();
 export const MAX_CASE_BODY=1024*1024;
 export const MAX_FILE_BYTES=20*1024*1024;
+/** Direct browser -> S3 uploads (lib/evidence-direct-upload.ts) skip the portal server, so they can be larger.
+ * Text formats are checked in full on the server, so they keep the 20 MB limit. */
+export const MAX_DIRECT_FILE_BYTES=100*1024*1024;
+export const TEXT_EXTENSIONS=['txt','md','markdown','csv','json'];
+export function maxUploadBytes(name:string):number{return TEXT_EXTENSIONS.includes(name.split('.').pop()?.toLowerCase()||'')?MAX_FILE_BYTES:MAX_DIRECT_FILE_BYTES;}
 export function validUploadName(name:string):boolean{return /\.(pdf|docx|txt|md|markdown|csv|json|jpe?g|png)$/i.test(name)&&name.length>0&&name.length<=250&&!/[\x00-\x1F]/.test(name);}
 export function validateUploadedFileBytes(bytes:Uint8Array,name:string):string|null{
   if(!bytes.length)return 'The document is empty. Choose a file containing evidence.';

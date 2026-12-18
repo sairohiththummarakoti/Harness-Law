@@ -7,6 +7,8 @@ import { folderPath, folderTrail, MAX_FOLDER_NAME } from "@/lib/evidence-folders
 import styles from "./evidence-drive.module.css";
 
 type Manage = { kind: "create" } | { kind: "rename" | "move-folder" | "delete-folder" | "move-file" | "delete-file" | "rename-file"; id: string };
+/** A file chosen for upload that is not saved yet: shown in the list at once, replaced by the saved file. */
+export type PendingUpload = { key: string; name: string; folderId: string | null; bytes: number; status: "queued" | "uploading"; progress?: number };
 export type EvidenceDriveProps = {
   state: CaseState;
   initialFilter?: string;
@@ -28,6 +30,7 @@ export type EvidenceDriveProps = {
   onReplace?: (document: Evidence) => void;
   /** "Create Harness document" from the papers in one folder (authorship section, PDF on the Harness document page). */
   onHarnessDocument?: (folder: EvidenceFolder) => void;
+  pendingUploads?: PendingUpload[];
 };
 
 function sizeLabel(bytes: number): string {
@@ -83,7 +86,7 @@ function ActionMenu({ label, open, onToggle, onClose, items, children, disabled 
   </div>;
 }
 
-export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0, disabled, uploading, uploadError, onUpload, onRequestUpload, onDelete, onOpen, onDownload, onAction, sources, setup = false, onOpenConnection, onRename, onRenameFolder, onReplace, onHarnessDocument }: EvidenceDriveProps) {
+export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0, disabled, uploading, uploadError, onUpload, onRequestUpload, onDelete, onOpen, onDownload, onAction, sources, setup = false, onOpenConnection, onRename, onRenameFolder, onReplace, onHarnessDocument, pendingUploads = [] }: EvidenceDriveProps) {
   const folders = state.folders ?? [];
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -112,6 +115,7 @@ export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0,
     (searching || filter !== "all" ? document.name.toLowerCase().includes(search) : (document.folderId ?? null) === folderId)
     && (filter === "all" || filter === "needs_attention" && document.status !== "ready" || document.associations.some(association => association.criterion === filter && association.status !== "removed"))
   ).sort((a, b) => a.name.localeCompare(b.name));
+  const pendingHere = searching || filter !== "all" ? [] : pendingUploads.filter(item => item.folderId === folderId);
   const selectedFolder = manage && "id" in manage && manage.kind !== "move-file" && manage.kind !== "delete-file" && manage.kind !== "rename-file" ? folders.find(item => item.id === manage.id) : undefined;
   const selectedDocument = manage?.kind === "move-file" || manage?.kind === "delete-file" || manage?.kind === "rename-file" ? state.documents.find(item => item.id === manage.id) : undefined;
   const movableFolders = folders.filter(folder => !selectedFolder || !folderTrail(folders, folder.id).some(ancestor => ancestor.id === selectedFolder.id)).sort((a, b) => folderPath(folders, a.id).localeCompare(folderPath(folders, b.id)));
@@ -216,18 +220,23 @@ export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0,
       {dragging && <p className={styles.dropNotice}>Drop files to upload into {folderId ? trail.at(-1)?.name : "All files"}.</p>}
       {(dropError || uploadError) && <p className={styles.error} role="alert">{dropError || uploadError}</p>}
       {!!visibleFolders.length && <section className={styles.folderSection} aria-label="Folders"><div className={styles.folderGrid}>{visibleFolders.map(folder => <div className={styles.folderTile + (folder.origin === "external" ? " " + styles.externalFolder : "")} key={folder.id}><button className={styles.folderOpen} type="button" onClick={() => openFolder(folder.id)}><Folder size={24} aria-hidden="true" /><span><strong>{folder.name}</strong>{folder.origin === "external" && <small>Cloud location · saved copies</small>}<small>{searching ? folderPath(folders, folder.parentId) : `${folders.filter(item => item.parentId === folder.id).length + state.documents.filter(document => document.folderId === folder.id).length} items`}</small></span></button>{folderMenu(folder)}</div>)}</div></section>}
-      {!!documents.length && <section aria-label="Files" className={`${styles.files} ${view === "grid" ? styles.grid : styles.list}`}>
+      {!!(documents.length || pendingHere.length) && <section aria-label="Files" className={`${styles.files} ${view === "grid" ? styles.grid : styles.list}`}>
         {view === "list" && <div className={styles.listHeading} aria-hidden="true"><span>Name</span><span>Status</span><span>Added</span><span>Size</span><span /></div>}
+        {pendingHere.map(item => <article className={styles.file} key={item.key} aria-busy="true">
+          <span className={styles.fileOpen}><span className={styles.fileIcon}><Loader2 size={22} className={styles.spinner} aria-hidden="true" /><small>{item.name.split(".").pop()?.toUpperCase().slice(0, 4) || "FILE"}</small></span><span className={styles.fileName}><strong>{item.name}</strong><small>{item.status === "uploading" ? (item.progress !== undefined ? `Uploading… ${Math.round(item.progress * 100)}%` : "Uploading…") : "Waiting to upload"}</small></span></span>
+          <span className={styles.status}>{item.status === "uploading" ? "Uploading" : "Queued"}</span>
+          <span className={styles.date}>Now</span><span className={styles.size}>{sizeLabel(item.bytes)}</span><span />
+        </article>)}
         {documents.map(document => <article className={styles.file} key={document.id}>
           <button type="button" className={styles.fileOpen} onClick={() => onOpen(document)}><span className={styles.fileIcon}><FileText size={22} aria-hidden="true" /><small>{document.kind}</small></span><span className={styles.fileName}><strong>{document.name}</strong><small>{searching || filter !== "all" ? folderPath(folders, document.folderId ?? null) : document.exhibit ? `${document.exhibit} · Version ${document.version}` : `Version ${document.version}`}</small></span></button>
           <span className={`${styles.status} ${document.status === "ready" ? styles.ready : document.status === "rejected" ? styles.rejected : ""}`}>{document.sample ? "Fictional sample" : document.status === "ready" ? "Ready" : document.status === "rejected" ? "Rejected" : "Stored · unverified"}</span>
           <span className={styles.date}>{dateLabel(document.uploadedAt)}</span><span className={styles.size}>{sizeLabel(document.bytes)}</span>{documentMenu(document)}
         </article>)}
       </section>}
-      {!documents.length && !visibleFolders.length && <div className={styles.empty}><Folder size={36} aria-hidden="true" /><h2>{searching || filter !== "all" ? "No matching files" : folderId ? "This folder is ready for your files" : "Your documents start here"}</h2><p>{searching || filter !== "all" ? "Try another search or filter." : sources && !folderId ? "Open Add a location above to connect a source or upload files, or drop files here." : "Choose Upload above to add files or an entire folder, or drop files here."}</p>{(searching || filter !== "all") && <button className="button secondary small" type="button" onClick={() => { setQuery(""); setFilter("all"); }}>Clear filters</button>}</div>}
-      <div className={styles.bottomNote}><span>Drop files here · Upload a folder to keep its structure · Up to 20 MB per file</span><span>Moving a file keeps its source links.</span></div>
+      {!documents.length && !pendingHere.length && !visibleFolders.length && <div className={styles.empty}><Folder size={36} aria-hidden="true" /><h2>{searching || filter !== "all" ? "No matching files" : folderId ? "This folder is ready for your files" : "Your documents start here"}</h2><p>{searching || filter !== "all" ? "Try another search or filter." : sources && !folderId ? "Open Add a location above to connect a source or upload files, or drop files here." : "Choose Upload above to add files or an entire folder, or drop files here."}</p>{(searching || filter !== "all") && <button className="button secondary small" type="button" onClick={() => { setQuery(""); setFilter("all"); }}>Clear filters</button>}</div>}
+      <div className={styles.bottomNote}><span>Drop files here · Upload a folder to keep its structure · Up to 100 MB per file</span><span>Moving a file keeps its source links.</span></div>
     </div>}
-    <p className={styles.help}>{setup ? "PDF, DOCX, TXT, Markdown, CSV, JSON, JPG or PNG · Up to 20 MB per file. Files stay private to your account." : "PDF, DOCX, TXT, Markdown, CSV, JSON, JPG and PNG. Folder uploads keep subfolders containing supported files; browsers do not include empty folders. Stored documents still need review; organizing a file does not verify its contents."}</p>
+    <p className={styles.help}>{setup ? "PDF, DOCX, TXT, Markdown, CSV, JSON, JPG or PNG · Up to 100 MB per file. Files stay private to your account." : "PDF, DOCX, TXT, Markdown, CSV, JSON, JPG and PNG. Folder uploads keep subfolders containing supported files; browsers do not include empty folders. Stored documents still need review; organizing a file does not verify its contents."}</p>
     {manage && <dialog ref={dialog} className={styles.dialog} onCancel={event => { if (deleting) event.preventDefault(); else setManage(null); }} aria-labelledby={titleId}><form onSubmit={event => void submit(event)}>
       <div className={styles.dialogHeader}><h2 id={titleId}>{manage.kind === "create" ? "New folder" : manage.kind === "rename-file" ? "Rename file" : manage.kind === "rename" ? "Rename folder" : manage.kind === "delete-folder" ? "Delete folder?" : manage.kind === "delete-file" ? "Delete file?" : "Move to folder"}</h2><button className={styles.close} type="button" aria-label="Close library dialog" disabled={deleting} onClick={() => setManage(null)}><X size={20} /></button></div>
       {manage.kind === "create" || manage.kind === "rename" || manage.kind === "rename-file" ? <label className={styles.field}>{manage.kind === "rename-file" ? "File name" : "Folder name"}<input autoFocus value={name} maxLength={manage.kind === "rename-file" ? 180 : MAX_FOLDER_NAME} onChange={event => { setName(event.target.value); setError(""); }} required disabled={locked} /><small>{manage.kind === "create" ? `Create in ${folderPath(folders, folderId)}` : manage.kind === "rename-file" ? "Keep the same file extension. Source links stay connected." : "File names and source links stay the same."}</small></label>
