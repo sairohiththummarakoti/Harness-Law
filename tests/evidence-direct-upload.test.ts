@@ -90,6 +90,7 @@ test('a 60 MB PDF goes straight to S3 with its SHA-256 pinned, then is attached 
   const bytes = pdf(60 * 1024 * 1024);
   const { startBody, completed } = await upload(f, bytes, 'big-scan.pdf', id(1));
   assert.ok(startBody!.uploadUrl!.includes('X-Amz-SignedHeaders=content-type%3Bhost%3Bif-none-match%3Bx-amz-checksum-sha256%3Bx-amz-meta-sha256'));
+  assert.ok(startBody!.uploadUrl!.startsWith('https://harnesslaw-prod-evidence.s3.us-east-2.amazonaws.com/users/'));
   assert.equal(completed!.status, 201);
   const body = await completed!.json() as { document: Evidence; state: CaseState; revision: number };
   assert.equal(body.document.bytes, bytes.length);
@@ -158,4 +159,25 @@ test('opening a file over 20 MB redirects to a presigned, version-pinned S3 link
   assert.equal(res.status, 302);
   const location = res.headers.get('Location')!;
   assert.ok(location.includes('versionId=v1') && location.includes('large.pdf'));
+});
+
+test('with Transfer Acceleration on, the browser uploads to the S3 edge endpoint', async () => {
+  const f = fixture();
+  f.deps.direct!.accelerate = true;
+  const { startBody, completed } = await upload(f, pdf(2048), 'fast.pdf', id(60));
+  assert.ok(startBody!.uploadUrl!.startsWith('https://harnesslaw-prod-evidence.s3-accelerate.amazonaws.com/users/'));
+  assert.ok(startBody!.uploadUrl!.includes('us-east-2%2Fs3%2Faws4_request'));
+  assert.equal(completed!.status, 201);
+});
+
+test('long file names keep their extension in the S3 key', async () => {
+  const { fileSlug } = await import('../lib/evidence-storage.ts');
+  const long = "O'Reilly-AI-Powered-Business-Intelligence_Improve-Forecasts-and-Decision-Making-with-Machine-Learning.pdf";
+  const slug = fileSlug(long);
+  assert.ok(slug.endsWith('.pdf') && slug.length <= 80, slug);
+  assert.equal(fileSlug('short name.PDF'), 'short-name.pdf');
+  assert.equal(fileSlug('no-extension'), 'no-extension');
+  const f = fixture();
+  await upload(f, pdf(1024), long, id(70));
+  assert.ok([...f.objects.values()][0].objectKey.endsWith('.pdf'));
 });

@@ -27,7 +27,7 @@ function validateBucketAndKey(config: S3Config, key: string) {
 }
 
 function resolveEndpoint(config: S3Config): URL {
-  const url = new URL(config.endpoint || `https://${config.bucket}.s3.${config.region}.amazonaws.com`);
+  const url = new URL(config.endpoint || (config.accelerate ? `https://${config.bucket}.s3-accelerate.amazonaws.com` : `https://${config.bucket}.s3.${config.region}.amazonaws.com`));
   if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.search || url.pathname !== '/') {
     throw new Error('The S3 endpoint must be a clean HTTPS origin.');
   }
@@ -164,9 +164,8 @@ export async function presignEvidencePutUrl(
   return { url, headers, expiresInSeconds };
 }
 
-/** Server-side HEAD of an object (with S3's stored checksum). */
+/** Server-side HEAD of an object: size, version and the x-amz-meta-sha256 it was stored with. */
 export async function presignS3HeadUrl(config: S3Config, params: { key: string; nowMs?: number }): Promise<{ url: string; headers: Record<string, string> }> {
-  const headers = { 'x-amz-checksum-mode': 'ENABLED' };
-  const url = await signPresignedUrl(config, { method: 'HEAD', key: params.key, expiresInSeconds: 60, nowMs: params.nowMs, signedHeaders: headers });
-  return { url, headers };
+  const url = await signPresignedUrl(config, { method: 'HEAD', key: params.key, expiresInSeconds: 60, nowMs: params.nowMs });
+  return { url, headers: {} };
 }

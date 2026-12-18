@@ -31,6 +31,6 @@ export function evidenceStorageDependencies(): EvidenceStorageDependencies {
       },
     },
     store: createConfiguredEvidenceBlobStore(env as unknown as Record<string, unknown>, catalog),
-    ...(s3 ? { direct: { s3, catalog } } : {}),
+    ...(s3 ? { direct: { s3, catalog, accelerate: String((env as unknown as Record<string, unknown>).HARNESS_S3_ACCELERATE ?? '').toLowerCase() === 'true' } } : {}),
   };
 }

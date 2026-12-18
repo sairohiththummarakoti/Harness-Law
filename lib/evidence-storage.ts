@@ -47,7 +47,7 @@ export interface EvidenceStorageDependencies {
   store?: EvidenceBlobStore;
   deletions?: EvidenceDeletionRepository;
   /** Direct browser -> S3 uploads (lib/evidence-direct-upload.ts) and large-file reads. */
-  direct?: { s3: S3Config; catalog: EvidenceObjectCatalog; fetch?: typeof fetch; nowMs?: number };
+  direct?: { s3: S3Config; catalog: EvidenceObjectCatalog; fetch?: typeof fetch; nowMs?: number; accelerate?: boolean };
 }
 
 const MAX_MULTIPART_BYTES = MAX_FILE_BYTES + 65536;
@@ -66,13 +66,21 @@ export async function uploadIdentity(ownerId: string, caseId: string, uploadId: 
 function storageSlug(value: string, fallback: string): string {
   return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[._-]+|[._-]+$/g, '').slice(0, 80) || fallback;
 }
+/** File name for the S3 key: shortened to 80 characters, but the extension always survives the cut
+ * (a long name used to lose ".pdf", which hid the file type from S3 and the document pipeline). */
+export function fileSlug(name: string): string {
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? storageSlug(name.slice(dot + 1), '').toLowerCase().slice(0, 10) : '';
+  if (!ext) return storageSlug(name, 'document');
+  return `${storageSlug(name.slice(0, dot), 'document').slice(0, 80 - ext.length - 1).replace(/[._-]+$/, '') || 'document'}.${ext}`;
+}
 /** Folder names help operators; hashed owner/folder/upload identities prevent collisions. */
 export async function evidenceObjectLocation(state: CaseState, owner: string, uploadId: string, folderId: string | null, name: string, backend: 's3' | 'r2'): Promise<string> {
   if (backend === 'r2') return `quarantine/${owner}/${uploadId}`;
   const folder = folderId ? state.folders?.find(item => item.id === folderId) : undefined;
   if (folderId && !folder) throw new Error('The evidence folder is unavailable.');
   const folderIdentity = await sha256(new TextEncoder().encode(JSON.stringify([state.id, folderId])).buffer as ArrayBuffer);
-  return `s3:users/${owner}/${storageSlug(folder?.name || 'Evidence', 'folder')}/files/${folderIdentity}/${uploadId}-${storageSlug(name, 'document')}`;
+  return `s3:users/${owner}/${storageSlug(folder?.name || 'Evidence', 'folder')}/files/${folderIdentity}/${uploadId}-${fileSlug(name)}`;
 }
 export function publicDocument(row: EvidenceObjectRow): Evidence {
   const { contentHash: _contentHash, uploadReplacementSourceId: _replacement, uploadOriginalName: _originalName, storageBackend: _backend, storageVersion: _version, storageVersions: _versions, storageDeletedVersions: _deletedVersions, ...document } = row.metadata;
