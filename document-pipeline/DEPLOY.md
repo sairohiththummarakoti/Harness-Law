@@ -218,3 +218,27 @@ Optional Lambda setting `ASK_MIN_SCORE` (e.g. `0.6`) drops weak matches so off-t
 Logs (`/aws/lambda/rag-ask`) hold the first 12 characters of the hashed user ID, role, scope size, folder,
 and counts; never the question or document text. Filter one user: `aws logs filter-log-events
 --log-group-name /aws/lambda/rag-ask --filter-pattern '"actor=<first 12 chars>"'`.
+
+## Harness document from a portal folder
+
+In the portal, a folder's menu (or the button inside an open folder) has **Create Harness document**.
+It writes `users/<owner>/harness-requests/<id>.json`; the users/ notification brings it to evidence-worker,
+which runs `src/harness_job.py`: Harness model (Bedrock imported model) per paper, Ergo when a record fails
+the checks, OpenAlex retraction check, then the PDF on the portal's Harness document page.
+
+One-time setup (evidence-worker):
+
+```bash
+export AWS_PROFILE=harness REGION=us-east-2
+ARN=$(aws bedrock list-imported-models --region $REGION --query "modelSummaries[?modelName=='harness-model-v1'].modelArn" --output text)
+ROLE=$(aws lambda get-function-configuration --function-name evidence-worker --region $REGION --query Role --output text | awk -F/ '{print $NF}')
+aws iam put-role-policy --role-name "$ROLE" --policy-name HarnessDocumentModels --policy-document \
+  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["bedrock:InvokeModel","bedrock:InvokeModelWithResponseStream"],"Resource":"*"}]}'
+# add HARNESS_MODEL_ARN and keep the existing environment variables
+aws lambda get-function-configuration --function-name evidence-worker --region $REGION --query 'Environment.Variables' > /tmp/env.json
+python3 -c "import json,sys; v=json.load(open('/tmp/env.json')) or {}; v['HARNESS_MODEL_ARN']=sys.argv[1]; json.dump({'Variables':v},open('/tmp/env.json','w'))" "$ARN"
+aws lambda update-function-configuration --function-name evidence-worker --region $REGION --environment file:///tmp/env.json --query '[Timeout,Environment.Variables.HARNESS_MODEL_ARN]'
+```
+
+Optional environment variables: `HARNESS_TEACHER` / `HARNESS_WRITER` (default `us.amazon.ergo-1.0`), `HARNESS_WORKERS` (8),
+`OPENALEX_API_KEY`. Without `HARNESS_MODEL_ARN` every paper goes to Ergo.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleHarnessDocuments, harnessPrefix } from '../lib/harness-documents.ts';
+import { handleHarnessDocuments, handleHarnessRequest, harnessPrefix } from '../lib/harness-documents.ts';
 import { sha256Hex } from '../lib/evidence-ask.ts';
 
 const S3 = { bucket: 'harnesslaw-prod-evidence', region: 'us-east-2', accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'secret' } as never;
@@ -30,4 +30,52 @@ test('no index yet means an empty list; signed out is 401', async () => {
   assert.deepEqual(await empty.json(), { documents: [] });
   const out = await handleHarnessDocuments({ getUser: async () => null, s3: S3 });
   assert.equal(out.status, 401);
+});
+
+test('processing and failed requests are listed without links; a stuck one turns into failed', async () => {
+  const res = await handleHarnessDocuments({
+    getUser: async () => ({ userId: 'u' }), s3: S3, nowMs: Date.parse('2026-12-18T12:00:00Z'),
+    fetch: (async () => Response.json({ documents: [
+      { requestId: 'r1', status: 'processing', title: 'Authorship — K', createdAt: '2026-12-18T11:58:00Z', progress: 'Reading 12 papers' },
+      { requestId: 'r2', status: 'processing', title: 'old', createdAt: '2026-12-18T10:00:00Z' },
+      { requestId: 'r3', status: 'failed', title: 'x', error: 'No processed papers in this folder yet.' },
+      { file: 'authorship-k.pdf', title: 'Authorship', status: 'ready' }] })) as typeof fetch,
+  });
+  const docs = (await res.json() as { documents: { status: string; viewUrl: string; progress?: string; error?: string }[] }).documents;
+  assert.deepEqual(docs.map(d => d.status), ['processing', 'failed', 'failed', 'ready']);
+  assert.equal(docs[0].viewUrl, '');
+  assert.equal(docs[0].progress, 'Reading 12 papers');
+  assert.match(docs[1].error!, /stopped/);
+  assert.ok(docs[3].viewUrl.includes('authorship-k.pdf'));
+});
+
+test('a request writes one object under the signed-in user with the folder identities', async () => {
+  const puts: { url: string; body: string }[] = [];
+  const request = new Request('https://app.example/api/evidence/harness-documents', {
+    method: 'POST', headers: { origin: 'https://app.example', 'Content-Type': 'application/json', 'X-Harness-Account': 'google:alice' },
+    body: JSON.stringify({ caseId: 'case_1', folderId: 'f1', folderIds: ['f1', 'f2', '../bad'], folderName: 'Papers', beneficiary: 'Keshav Kaushik' }),
+  });
+  const res = await handleHarnessRequest(request, {
+    getUser: async () => ({ userId: 'google:alice' }), s3: S3, randomId: () => '0b6a6c2e-1111-4222-8333-444455556666',
+    fetch: (async (url: string, init: RequestInit) => { puts.push({ url, body: String(init.body) }); return new Response('', { status: 200 }); }) as typeof fetch,
+  });
+  assert.equal(res.status, 202);
+  const owner = await sha256Hex('google:alice');
+  assert.ok(puts[0].url.includes(`/users/${owner}/harness-requests/0b6a6c2e-1111-4222-8333-444455556666.json`));
+  const body = JSON.parse(puts[0].body);
+  assert.equal(body.folderIdentity, await sha256Hex(JSON.stringify(['case_1', 'f1'])));
+  assert.deepEqual(body.folderIdentities, [body.folderIdentity, await sha256Hex(JSON.stringify(['case_1', 'f2']))]);
+  assert.equal(body.beneficiary, 'Keshav Kaushik');
+});
+
+test('requests need the same origin, a signed-in matching account and a real name', async () => {
+  const make = (headers: Record<string, string>, body: unknown) => new Request('https://app.example/api/evidence/harness-documents', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const deps = { getUser: async () => ({ userId: 'u' }), s3: S3, fetch: (async () => new Response('')) as typeof fetch };
+  const good = { caseId: 'c', folderId: 'f', beneficiary: 'Keshav Kaushik' };
+  assert.equal((await handleHarnessRequest(make({ origin: 'https://evil.example' }, good), deps)).status, 403);
+  assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, good), { ...deps, getUser: async () => null })).status, 401);
+  assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example', 'X-Harness-Account': 'other' }, good), deps)).status, 401);
+  assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, { ...good, beneficiary: '<script>' }), deps)).status, 400);
+  assert.equal((await handleHarnessRequest(make({ origin: 'https://app.example' }, { ...good, folderId: '../x' }), deps)).status, 400);
 });

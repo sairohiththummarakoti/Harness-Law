@@ -102,3 +102,23 @@ def test_find_researchers_ranks_and_filters(tmp_path, monkeypatch):
     rows = fr.main(["--query", "intrusion detection", "--out", str(tmp_path / "c.csv"), "--api-key", "k"])
     assert [r["name"] for r in rows] == ["Asha Rao"]       # Keshav skipped, merged profile and tiny ones out
     assert rows[0]["orcid"] == "0000-1" and rows[0]["country"] == "IN"
+
+
+def test_name_variants_need_more_than_the_surname():
+    v = cp.name_variants("Ashok Kumar Das")
+    assert {"ashokkumardas", "ashokdas", "akdas", "adas", "dasashok", "dasa"} <= v
+    assert "das" not in v
+    assert cp.name_variants("Keshav Kaushik") >= {"keshavkaushik", "kkaushik", "kaushikk"}
+
+
+def test_profile_of_someone_else_is_skipped_early(tmp_path, monkeypatch):
+    monkeypatch.setattr(cp, "session", lambda m: FakeSession())
+    monkeypatch.setattr(cp.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cp, "surname_in_pdf", lambda path, name: False)
+    cand = tmp_path / "candidates.csv"
+    cand.write_text("author_id,name\nA111,S Zaky Mohamed\n")
+    m = cp.main(["--candidates", str(cand), "--out", str(tmp_path / "t"), "--api-key", "k", "--check-name"])
+    assert m == []                                              # nobody with PDFs in the manifest
+    moved = list((tmp_path / "t" / "s-zaky-mohamed" / "not-theirs").glob("*.pdf"))
+    assert len(moved) == 8                                      # gave up after 8, not 73
+    assert (tmp_path / "t" / "manifest.csv").exists()

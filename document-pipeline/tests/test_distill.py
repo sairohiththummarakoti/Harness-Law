@@ -256,3 +256,17 @@ def test_statement_under_references_heading_is_kept_but_reference_list_is_not():
     text = article.paper_text(paper_chunks()[:5] + [st])
     assert "K.K. and S.B.; methodology" in text and "Data Availability" in text
     assert "pcbi" not in text
+
+
+def test_s3_read_retries_a_dropped_connection(monkeypatch):
+    import io
+    calls = []
+
+    class S3:
+        def get_object(self, Bucket, Key):
+            calls.append(Key)
+            if len(calls) < 3:
+                raise ConnectionResetError(54, "Connection reset by peer")
+            return {"Body": io.BytesIO(b"ok")}
+    monkeypatch.setattr(make_pairs.time, "sleep", lambda s: None)
+    assert make_pairs.s3_read(S3(), "b", "derived/users/u/c/files/f/upload-1/chunks.jsonl") == "ok" and len(calls) == 3

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Cloud, Download, FileText, Folder, FolderInput, FolderPlus, Grid2X2, List, Loader2, MoreHorizontal, Pencil, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Cloud, Download, FileSignature, FileText, Folder, FolderInput, FolderPlus, Grid2X2, List, Loader2, MoreHorizontal, Pencil, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
 import { applyAction, CRITERIA, type Action, type CaseState, type Evidence, type EvidenceFolder } from "@/lib/model";
 import { folderPath, folderTrail, MAX_FOLDER_NAME } from "@/lib/evidence-folders";
 import styles from "./evidence-drive.module.css";
@@ -26,6 +26,8 @@ export type EvidenceDriveProps = {
   onRename?: (document: Evidence, name: string) => Promise<void>;
   onRenameFolder?: (folderId: string, name: string) => Promise<void>;
   onReplace?: (document: Evidence) => void;
+  /** "Create Harness document" from the papers in one folder (authorship section, PDF on the Harness document page). */
+  onHarnessDocument?: (folder: EvidenceFolder) => void;
 };
 
 function sizeLabel(bytes: number): string {
@@ -81,7 +83,7 @@ function ActionMenu({ label, open, onToggle, onClose, items, children, disabled 
   </div>;
 }
 
-export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0, disabled, uploading, uploadError, onUpload, onRequestUpload, onDelete, onOpen, onDownload, onAction, sources, setup = false, onOpenConnection, onRename, onRenameFolder, onReplace }: EvidenceDriveProps) {
+export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0, disabled, uploading, uploadError, onUpload, onRequestUpload, onDelete, onOpen, onDownload, onAction, sources, setup = false, onOpenConnection, onRename, onRenameFolder, onReplace, onHarnessDocument }: EvidenceDriveProps) {
   const folders = state.folders ?? [];
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -165,6 +167,7 @@ export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0,
     const key = `folder:${folder.id}`;
     return <ActionMenu label={`Actions for folder ${folder.name}`} open={openMenu === key} onToggle={() => setOpenMenu(openMenu === key ? null : key)} onClose={() => setOpenMenu(null)} items={[
       ...(folder.connectionId && onOpenConnection ? [{ label: "Browse cloud location", icon: <Cloud size={15} />, disabled: locked, onSelect: () => onOpenConnection(folder.connectionId!) }] : []),
+      ...(onHarnessDocument && state.mode !== "sample" ? [{ label: "Create Harness document", icon: <FileSignature size={15} />, disabled: locked, onSelect: () => { setOpenMenu(null); onHarnessDocument(folder); } }] : []),
       { label: "Rename", icon: <Pencil size={15} />, disabled: locked, onSelect: () => manageFolder("rename", folder) },
       { label: "Move folder", icon: <FolderInput size={15} />, disabled: locked, onSelect: () => manageFolder("move-folder", folder) },
       { label: "Delete folder", icon: <Trash2 size={15} />, disabled: locked, danger: true, onSelect: () => manageFolder("delete-folder", folder) },
@@ -191,6 +194,7 @@ export function EvidenceDrive({ state, initialFilter = "all", navigationKey = 0,
   }}>
     {setup && sources}
     {showLibrary && <div className="page-heading"><div>{setup ? <h2>Your files</h2> : <><span className="eyebrow">YOUR DOCUMENTS, TOGETHER</span><h1>Evidence library</h1><p className="title-subtitle">A place for every document. Organize once, use wherever you need it.</p></>}</div><div className={styles.headerActions}>
+      {folderId && onHarnessDocument && state.mode !== "sample" && !setup && <button type="button" className="button secondary" disabled={locked} onClick={() => { const current = folders.find(item => item.id === folderId); if (current) onHarnessDocument(current); }}><FileSignature size={17} />Create Harness document</button>}
       <button type="button" className="button secondary" disabled={locked || folders.length >= 200} onClick={() => { setOpenMenu(null); setName(""); setError(""); setManage({ kind: "create" }); }}><FolderPlus size={17} />New folder</button>
       {(!sources || folderId) && <ActionMenu label="Upload to Evidence" primary disabled={locked} open={openMenu === "upload"} onToggle={() => setOpenMenu(openMenu === "upload" ? null : "upload")} onClose={() => setOpenMenu(null)} items={[
         { label: "Upload files", icon: <FileText size={17} />, onSelect: () => { setDropError(""); onRequestUpload(folderId, "files"); } },
