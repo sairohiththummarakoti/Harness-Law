@@ -259,3 +259,11 @@ aws lambda add-permission --function-name evidence-worker --region $REGION --sta
 aws events put-targets --rule harness-model-warm --region $REGION --targets "Id=warm,Arn=$FN,Input='{\"warm_harness\":true}'"
 # stop it: aws events disable-rule --name harness-model-warm --region $REGION
 ```
+
+### Harness model v2 (one model, no Ergo / Qwen 235B at runtime)
+
+1. Data (Mac, public papers + fictional documents only): `python distill/make_v2_data.py write`, `synth`, `classify`,
+   then `build` -> `distill/out/v2/data/`.
+2. Train on Kaggle with `distill/train/harness-kaggle-v2.ipynb` (dataset `harness-data-v2`), import
+   `harness-model-v2/` like v1.
+3. Switch the worker: `HARNESS_MODEL_ARN=<v2 ARN>`, `HARNESS_CLASSIFIER=harness`, `HARNESS_WRITER=harness`.
