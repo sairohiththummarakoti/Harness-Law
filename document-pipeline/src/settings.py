@@ -71,7 +71,7 @@ EVIDENCE_INDEX = _env("EVIDENCE_INDEX", "evidence-chunks")
 VECTOR_STORE = _env("VECTOR_STORE", "s3vectors")  # OpenSearch retired Dec 2026; "opensearch" only for old data
 S3V_BUCKET = _env("S3V_BUCKET", "harnesslaw-evidence-vectors")
 S3V_INDEX = _env("S3V_INDEX", "evidence-chunks")
-MAX_FILE_MB = float(_env("MAX_FILE_MB", "50"))
+MAX_FILE_MB = float(_env("MAX_FILE_MB", "100"))   # portal direct uploads allow 100 MB
 
 # RAG answers: an LLM on Amazon Bedrock (Converse API) writes the answer from retrieved chunks
 LLM_MODEL_ID = _env("LLM_MODEL_ID", "qwen.qwen3-235b-a22b-2507-v1:0")

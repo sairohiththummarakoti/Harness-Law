@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { getAppUser } from '@/app/auth';
 import { loadIntegrationConfig } from '@/lib/integrations/config';
-import { handleHarnessDocuments, handleHarnessRequest } from '@/lib/harness-documents';
+import { handleHarnessAction, handleHarnessDocuments, handleHarnessOpen, handleHarnessRequest } from '@/lib/harness-documents';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,12 +16,18 @@ function s3Config() {
   }).s3 ?? null;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const user = await getAppUser();
+  if (new URL(request.url).searchParams.has('file')) return handleHarnessOpen(request, { getUser: async () => user, s3: s3Config() });
   return handleHarnessDocuments({ getUser: async () => user, s3: s3Config() });
 }
 
 export async function POST(request: Request) {
   const user = await getAppUser();
   return handleHarnessRequest(request, { getUser: async () => user, s3: s3Config() });
+}
+
+export async function PATCH(request: Request) {
+  const user = await getAppUser();
+  return handleHarnessAction(request, { getUser: async () => user, s3: s3Config() });
 }

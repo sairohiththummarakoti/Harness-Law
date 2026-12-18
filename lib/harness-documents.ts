@@ -15,7 +15,7 @@ import type { S3Config } from './integrations/provider-contracts.ts';
 import { sha256Hex } from './evidence-ask.ts';
 import { presignS3GetUrl, presignS3PutUrl } from './storage/s3-presign.ts';
 
-export type HarnessDocumentStatus = 'ready' | 'processing' | 'failed';
+export type HarnessDocumentStatus = 'ready' | 'processing' | 'failed' | 'cancelled';
 export type HarnessDocument = {
   file: string; title: string; criterion: string; createdAt: string; papers: number; pages: number;
   viewUrl: string; downloadUrl: string;
@@ -54,7 +54,7 @@ export async function handleHarnessDocuments(deps: HarnessDocumentsDeps): Promis
   for (const raw of Array.isArray(entries) ? entries.slice(0, 50) : []) {
     const e = raw as Record<string, unknown>;
     const file = typeof e.file === 'string' ? e.file : '';
-    const status: HarnessDocumentStatus = e.status === 'processing' || e.status === 'failed' ? e.status : 'ready';
+    const status: HarnessDocumentStatus = e.status === 'processing' || e.status === 'failed' || e.status === 'cancelled' ? e.status : 'ready';
     const extra = { requestId: text(e.requestId, 64), folder: text(e.folder, 80), progress: text(e.progress, 120), error: text(e.error, 300) };
     if (status !== 'ready') {                             // still running, or failed: nothing to sign yet
       const startedMs = Date.parse(typeof e.createdAt === 'string' ? e.createdAt : '');
@@ -68,12 +68,11 @@ export async function handleHarnessDocuments(deps: HarnessDocumentsDeps): Promis
       continue;
     }
     if (!FILE.test(file)) continue;                       // never sign anything but a plain PDF name
-    const key = `${prefix}/${file}`;
     const title = typeof e.title === 'string' ? e.title.slice(0, 200) : file;
-    const [view, download] = await Promise.all([
-      presignS3GetUrl(deps.s3, { key, filename: file, inline: true, expiresInSeconds: 600, nowMs: deps.nowMs }),
-      presignS3GetUrl(deps.s3, { key, filename: file, expiresInSeconds: 600, nowMs: deps.nowMs }),
-    ]);
+    // Links point back to the portal, which signs a fresh S3 link on every click: a page left open for hours
+    // never serves an expired link ("Request has expired").
+    const link = (mode: 'view' | 'download') => `/api/evidence/harness-documents?file=${encodeURIComponent(file)}&mode=${mode}`;
+    const view = { url: link('view') }, download = { url: link('download') };
     documents.push({
       file, title, criterion: typeof e.criterion === 'string' ? e.criterion.slice(0, 120) : '',
       createdAt: typeof e.createdAt === 'string' ? e.createdAt : '',
@@ -117,4 +116,54 @@ export async function handleHarnessRequest(request: Request, deps: HarnessReques
     body: JSON.stringify({ requestId, folderIdentity, folderIdentities, folderName, beneficiary: applicant, requestedAt: new Date(deps.nowMs ?? Date.now()).toISOString() }) });
   if (!saved.ok) return json({ error: 'The request could not be sent. Please try again.', code: 'storage_error' }, 502);
   return json({ requestId }, 202);
+}
+
+const REQUEST_ID = /^[0-9a-f-]{8,64}$/;
+
+/** PATCH { action: 'stop', requestId } | { action: 'remove', requestId? , file? }
+ * stop:   writes <request>.cancel next to the request (the worker checks it between steps) and marks the row stopped
+ * remove: takes a finished, failed or stopped row off the list (index.json); the PDF itself stays in storage */
+export async function handleHarnessAction(request: Request, deps: HarnessDocumentsDeps): Promise<Response> {
+  if (request.headers.get('origin') !== new URL(request.url).origin) return json({ error: 'This request did not originate from this app.', code: 'invalid_origin' }, 403);
+  const user = await deps.getUser();
+  if (!user) return json({ error: 'Sign in to manage your Harness documents.', code: 'session_expired' }, 401);
+  const expected = request.headers.get('X-Harness-Account');
+  if (expected !== null && expected !== user.userId) return json({ error: 'Your signed-in account changed. Reload this page.', code: 'account_changed' }, 401);
+  if (!deps.s3) return json({ error: 'Document storage is not configured.', code: 's3_unconfigured' }, 503);
+  let body: Record<string, unknown>;
+  try { body = await request.json() as Record<string, unknown>; } catch { return json({ error: 'Choose a document.', code: 'bad_request' }, 400); }
+  const action = body.action, requestId = typeof body.requestId === 'string' ? body.requestId : '', file = typeof body.file === 'string' ? body.file : '';
+  if ((action !== 'stop' && action !== 'remove') || (requestId && !REQUEST_ID.test(requestId)) || (file && !FILE.test(file)) || (!requestId && !file) || (action === 'stop' && !requestId))
+    return json({ error: 'Choose a document.', code: 'bad_request' }, 400);
+  const owner = await sha256Hex(user.userId);
+  const doFetch = deps.fetch ?? fetch;
+  const put = async (key: string, text: string) => {
+    const signed = await presignS3PutUrl(deps.s3!, { key, contentType: 'application/json', expiresInSeconds: 60, nowMs: deps.nowMs });
+    return doFetch(signed.url, { method: 'PUT', headers: signed.headers, body: text });
+  };
+  if (action === 'stop' && !(await put(`users/${owner}/harness-requests/${requestId}.cancel`, '{}')).ok)
+    return json({ error: 'Stop could not be sent. Please try again.', code: 'storage_error' }, 502);
+  const indexKey = `users/${owner}/harness-documents/index.json`;
+  const got = await doFetch((await presignS3GetUrl(deps.s3, { key: indexKey, expiresInSeconds: 60, nowMs: deps.nowMs })).url);
+  if (!got.ok) return json({ ok: true });                              // nothing listed yet: the stop marker is enough
+  let index: { documents?: Record<string, unknown>[] };
+  try { index = await got.json() as typeof index; } catch { index = { documents: [] }; }
+  const docs = Array.isArray(index.documents) ? index.documents : [];
+  const matches = (d: Record<string, unknown>) => (requestId && d.requestId === requestId) || (file && d.file === file);
+  index.documents = action === 'remove'
+    ? docs.filter(d => !(matches(d) && d.status !== 'processing'))     // a running one is stopped first, not hidden
+    : docs.map(d => matches(d) && d.status === 'processing' ? { ...d, status: 'cancelled', error: 'Stopped.', progress: undefined } : d);
+  if (!(await put(indexKey, JSON.stringify(index, null, 1))).ok) return json({ error: 'The list could not be updated. Please try again.', code: 'storage_error' }, 502);
+  return json({ ok: true });
+}
+
+/** GET ?file=<pdf>&mode=view|download: a fresh, short-lived S3 link for one of the signed-in user's documents. */
+export async function handleHarnessOpen(request: Request, deps: HarnessDocumentsDeps): Promise<Response> {
+  const user = await deps.getUser();
+  if (!user) return json({ error: 'Sign in to open your Harness documents.', code: 'session_expired' }, 401);
+  if (!deps.s3) return json({ error: 'Document storage is not configured.', code: 's3_unconfigured' }, 503);
+  const url = new URL(request.url), file = url.searchParams.get('file') ?? '', mode = url.searchParams.get('mode');
+  if (!FILE.test(file) || (mode !== 'view' && mode !== 'download')) return json({ error: 'Choose a document.', code: 'bad_request' }, 400);
+  const signed = await presignS3GetUrl(deps.s3, { key: `${await harnessPrefix(user.userId)}/${file}`, filename: file, inline: mode === 'view', expiresInSeconds: 300, nowMs: deps.nowMs });
+  return new Response(null, { status: 302, headers: { Location: signed.url, 'Cache-Control': 'no-store' } });
 }

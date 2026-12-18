@@ -43,6 +43,11 @@ class FakeS3:
     def __init__(self):
         self.objects, self.uploads = {}, {}
 
+    def head_object(self, Bucket, Key):
+        if Key not in self.objects:
+            raise KeyError(Key)
+        return {}
+
     def get_object(self, Bucket, Key):
         if Key not in self.objects:
             raise KeyError(Key)
@@ -288,3 +293,30 @@ def test_any_document_no_name_no_question(monkeypatch):
     entry = index(fake)[0]
     assert entry["title"] == "Document summary — Organic Chemistry, Second Edition" and entry["criterion"] == "textbook"
     assert entry["file"].startswith("harness-chemistry-") and entry["papers"] == 1
+
+
+def test_stop_button(monkeypatch):
+    fake = FakeS3()
+    monkeypatch.setattr(harness_job, "s3", fake)
+    monkeypatch.setattr(harness_job, "WORKERS", 1)             # one at a time: the test is deterministic
+    setup(fake, papers=3)
+    calls = []
+
+    def student(system, user):                  # the user presses Stop while the first document is read
+        calls.append(1)
+        fake.objects[KEY[:-5] + ".cancel"] = "{}"
+        return json.dumps(RECORD)
+
+    assert harness_job.run(BUCKET, KEY, student=student, openalex=lambda d: False) == "harness-stopped"
+    entry = index(fake)[0]
+    assert entry["status"] == "cancelled" and "file" not in entry
+    assert len(calls) < 3                        # the remaining documents were skipped
+    assert not fake.uploads                      # no PDF
+
+
+def test_stopped_before_it_started(monkeypatch):
+    fake = FakeS3()
+    monkeypatch.setattr(harness_job, "s3", fake)
+    setup(fake)
+    fake.objects[KEY[:-5] + ".cancel"] = "{}"
+    assert harness_job.run(BUCKET, KEY, student=lambda s, u: json.dumps(RECORD), openalex=lambda d: False) == "harness-stopped"

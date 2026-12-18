@@ -1,5 +1,5 @@
 import { folderIntegrityError, folderNameError, MAX_EVIDENCE_FOLDERS, type EvidenceFolder } from './evidence-folders.ts';
-import { MAX_FILE_BYTES, validUploadName } from './validation.ts';
+import { maxUploadBytes, validUploadName } from './validation.ts';
 
 type UploadFile = { name: string; size: number; webkitRelativePath?: string };
 export interface UploadPlan<T> { folders: EvidenceFolder[]; entries: { file: T; folderId: string | null }[]; skipped: string[] }
@@ -11,8 +11,8 @@ export function planEvidenceUpload<T extends UploadFile>(files: T[], existing: E
   const entries: UploadPlan<T>['entries'] = [], skipped: string[] = [];
   let selectedRoot: string | undefined;
   for (const file of files) {
-    if (!validUploadName(file.name) || file.size <= 0 || file.size > MAX_FILE_BYTES) {
-      skipped.push(`${file.webkitRelativePath || file.name}: ${!validUploadName(file.name) ? 'unsupported file type' : file.size <= 0 ? 'empty file' : 'over 20 MB'}`);
+    if (!validUploadName(file.name) || file.size <= 0 || file.size > maxUploadBytes(file.name)) {
+      skipped.push(`${file.webkitRelativePath || file.name}: ${!validUploadName(file.name) ? 'unsupported file type' : file.size <= 0 ? 'empty file' : `over ${maxUploadBytes(file.name) / 1024 / 1024} MB`}`);
       continue;
     }
     if (entries.length + documentCount >= 200) throw new Error(`This selection exceeds the 200-file library limit. You can add ${Math.max(0, 200 - documentCount)} more files.`);
@@ -57,7 +57,7 @@ export function planNamedEvidenceUpload<T extends UploadFile>(files: T[], existi
   const withRoot = previous ? existing : [...existing, folder];
   const integrity = folderIntegrityError({ folders: withRoot, documents: [] }); if (integrity) throw new Error(integrity);
   const plan = planEvidenceUpload(files, withRoot, folder.id, documentCount, directory, createId, directory);
-  if (!plan.entries.length || plan.skipped.length) throw new Error(`Choose supported, non-empty files up to 20 MB each. ${plan.skipped.slice(0, 3).join('; ')}`);
+  if (!plan.entries.length || plan.skipped.length) throw new Error(`Choose supported, non-empty files up to 100 MB each (20 MB for text files). ${plan.skipped.slice(0, 3).join('; ')}`);
   return { ...plan, folder, folders: [...(previous ? [] : [folder]), ...plan.folders] };
 }
 

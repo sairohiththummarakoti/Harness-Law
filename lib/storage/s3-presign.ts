@@ -145,3 +145,28 @@ export async function presignS3GetUrl(
   });
   return { url, expiresInSeconds };
 }
+
+/** Browser PUT straight to S3 for an evidence original. Everything the portal's own writer sets is signed, so
+ * S3 refuses the upload unless the browser sends exactly these headers: create-only (If-None-Match), the
+ * SHA-256 the portal reserved (x-amz-meta-sha256, read back on every open) and S3's own checksum of the bytes. */
+export async function presignEvidencePutUrl(
+  config: S3Config,
+  params: { key: string; sha256Hex: string; expiresInSeconds?: number; nowMs?: number }
+): Promise<{ url: string; headers: Record<string, string>; expiresInSeconds: number }> {
+  if (!/^[a-f0-9]{64}$/.test(params.sha256Hex)) throw new Error('Invalid SHA-256.');
+  const expiresInSeconds = Math.max(60, Math.min(900, Math.floor(params.expiresInSeconds ?? 900)));
+  const checksum = btoa(String.fromCharCode(...params.sha256Hex.match(/../g)!.map(h => parseInt(h, 16))));
+  const headers = { 'Content-Type': 'application/octet-stream', 'If-None-Match': '*', 'x-amz-meta-sha256': params.sha256Hex, 'x-amz-checksum-sha256': checksum };
+  const url = await signPresignedUrl(config, {
+    method: 'PUT', key: params.key, expiresInSeconds, nowMs: params.nowMs,
+    signedHeaders: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])),
+  });
+  return { url, headers, expiresInSeconds };
+}
+
+/** Server-side HEAD of an object (with S3's stored checksum). */
+export async function presignS3HeadUrl(config: S3Config, params: { key: string; nowMs?: number }): Promise<{ url: string; headers: Record<string, string> }> {
+  const headers = { 'x-amz-checksum-mode': 'ENABLED' };
+  const url = await signPresignedUrl(config, { method: 'HEAD', key: params.key, expiresInSeconds: 60, nowMs: params.nowMs, signedHeaders: headers });
+  return { url, headers };
+}

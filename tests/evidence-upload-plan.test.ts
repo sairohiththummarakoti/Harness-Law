@@ -13,8 +13,11 @@ test('directory uploads preserve nested paths and reuse folders without changing
   assert.deepEqual(existing, before);
 });
 test('unsupported, empty and oversized files are reported without creating empty trees', () => {
-  const plan = planEvidenceUpload([file('desktop.ini', 'Docs/desktop.ini'), file('empty.pdf', 'Docs/empty.pdf', 0), file('large.pdf', 'Docs/large.pdf', 21 * 1024 * 1024)], [], null, 0, true);
-  assert.equal(plan.skipped.length, 3); assert.equal(plan.entries.length, 0); assert.deepEqual(plan.folders, []);
+  const plan = planEvidenceUpload([file('desktop.ini', 'Docs/desktop.ini'), file('empty.pdf', 'Docs/empty.pdf', 0), file('large.pdf', 'Docs/large.pdf', 101 * 1024 * 1024), file('large.csv', 'Docs/large.csv', 21 * 1024 * 1024)], [], null, 0, true);
+  assert.equal(plan.skipped.length, 4); assert.equal(plan.entries.length, 0); assert.deepEqual(plan.folders, []);
+  assert.match(plan.skipped.join(';'), /large\.pdf: over 100 MB.*large\.csv: over 20 MB/);
+  // documents up to 100 MB go through (direct upload to S3)
+  assert.equal(planEvidenceUpload([file('scan.pdf', 'Docs/scan.pdf', 90 * 1024 * 1024)], [], null, 0, true).entries.length, 1);
 });
 test('invalid paths, missing destinations and library limits fail before mutation', () => {
   for (const path of ['../a.pdf', '/a.pdf', 'Docs//a.pdf', 'Docs/b.pdf', '', 'Docs\\a.pdf']) assert.throws(() => planEvidenceUpload([file('a.pdf', path)], [], null, 0, true));

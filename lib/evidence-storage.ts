@@ -2,6 +2,9 @@ import { matchesExpectedAccount } from './account-context.ts';
 import { applyAction, type CaseState, type Evidence } from './model.ts';
 import { caseSchema, evidenceSchema, MAX_CASE_BODY, MAX_FILE_BYTES, readLimitedBody, safeFilename, validateUploadedFileBytes, validUploadName } from './validation.ts';
 import { evidenceDeletionSelection, type EvidenceDeleteTarget } from './evidence-deletion.ts';
+import type { S3Config } from './integrations/provider-contracts.ts';
+import type { EvidenceObjectCatalog } from './evidence-blob-store.ts';
+import { presignS3GetUrl } from './storage/s3-presign.ts';
 
 export interface EvidenceObjectRow {
   id: string; ownerId: string; caseId: string; objectKey: string; createdAt: string;
@@ -43,6 +46,8 @@ export interface EvidenceStorageDependencies {
   repository: EvidenceRepository;
   store?: EvidenceBlobStore;
   deletions?: EvidenceDeletionRepository;
+  /** Direct browser -> S3 uploads (lib/evidence-direct-upload.ts) and large-file reads. */
+  direct?: { s3: S3Config; catalog: EvidenceObjectCatalog; fetch?: typeof fetch; nowMs?: number };
 }
 
 const MAX_MULTIPART_BYTES = MAX_FILE_BYTES + 65536;
@@ -53,7 +58,7 @@ const conflict = (message: string, state: CaseState | null, code = 'revision_con
 async function sha256(bytes: ArrayBuffer): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), value => value.toString(16).padStart(2, '0')).join('');
 }
-async function uploadIdentity(ownerId: string, caseId: string, uploadId: string) {
+export async function uploadIdentity(ownerId: string, caseId: string, uploadId: string) {
   const owner = await sha256(new TextEncoder().encode(ownerId).buffer as ArrayBuffer);
   const identity = await sha256(new TextEncoder().encode(JSON.stringify([ownerId, caseId, uploadId.toLowerCase()])).buffer as ArrayBuffer);
   return { owner, id: `upload-${identity}` };
@@ -69,21 +74,21 @@ export async function evidenceObjectLocation(state: CaseState, owner: string, up
   const folderIdentity = await sha256(new TextEncoder().encode(JSON.stringify([state.id, folderId])).buffer as ArrayBuffer);
   return `s3:users/${owner}/${storageSlug(folder?.name || 'Evidence', 'folder')}/files/${folderIdentity}/${uploadId}-${storageSlug(name, 'document')}`;
 }
-function publicDocument(row: EvidenceObjectRow): Evidence {
+export function publicDocument(row: EvidenceObjectRow): Evidence {
   const { contentHash: _contentHash, uploadReplacementSourceId: _replacement, uploadOriginalName: _originalName, storageBackend: _backend, storageVersion: _version, storageVersions: _versions, storageDeletedVersions: _deletedVersions, ...document } = row.metadata;
   return evidenceSchema.parse(document) as Evidence;
 }
-function matchesUpload(row: EvidenceObjectRow, name: string, bytes: number, contentHash: string, replacementSourceId: string | null) {
+export function matchesUpload(row: EvidenceObjectRow, name: string, bytes: number, contentHash: string, replacementSourceId: string | null) {
   return (row.metadata.uploadOriginalName ?? row.metadata.name) === name && row.metadata.bytes === bytes && row.metadata.contentHash === contentHash && row.metadata.uploadReplacementSourceId === replacementSourceId;
 }
-function destination(state: CaseState, folderProvided: boolean, folderId: string | null, replacementSourceId: string | null): { folderId: string | null; error?: Response } {
+export function destination(state: CaseState, folderProvided: boolean, folderId: string | null, replacementSourceId: string | null): { folderId: string | null; error?: Response } {
   const source = replacementSourceId ? state.documents.find(document => document.id === replacementSourceId && !document.sample) : undefined;
   if (replacementSourceId && !source) return { folderId: null, error: conflict('The source to replace changed. Reload your case before retrying.', state, 'source_changed') };
   const selected = folderProvided ? folderId : source?.folderId ?? null;
   if (selected && !state.folders?.some(folder => folder.id === selected)) return { folderId: null, error: error('Choose a folder in the current case.', 422, 'invalid_folder') };
   return { folderId: selected };
 }
-function attachment(state: CaseState, document: Evidence, replacementSourceId: string | null): { state?: CaseState; error?: Response } {
+export function attachment(state: CaseState, document: Evidence, replacementSourceId: string | null): { state?: CaseState; error?: Response } {
   if (!replacementSourceId && state.documents.length >= 200) return { error: error('This case already contains 200 documents.', 413, 'document_limit') };
   const next = applyAction(state, { type: 'complete_upload', caseId: state.id, replacementSourceId, document });
   next.revision = state.revision + 1;
@@ -92,7 +97,7 @@ function attachment(state: CaseState, document: Evidence, replacementSourceId: s
   if (new TextEncoder().encode(JSON.stringify({ state: next, expectedRevision: state.revision })).byteLength > MAX_CASE_BODY) return { error: error('This case is too large to save another document.', 413, 'case_limit') };
   return { state: next };
 }
-function caseGuard(state: CaseState | null, caseId: string): Response | undefined {
+export function caseGuard(state: CaseState | null, caseId: string): Response | undefined {
   if (!state) return conflict('Create and save a case before uploading.', state, 'case_required');
   if (state.id !== caseId) return conflict('The active case changed. Reload before continuing.', state, 'case_changed');
   if (state.mode !== 'personal') return conflict('Return to your personal case before uploading files.', state, 'sample_case');
@@ -103,7 +108,7 @@ function stringField(form: FormData, key: string, required = false): string | nu
   return form.get(key) as string;
 }
 
-async function cleanDeletedUpload(row: EvidenceObjectRow, deps: EvidenceStorageDependencies) {
+export async function cleanDeletedUpload(row: EvidenceObjectRow, deps: EvidenceStorageDependencies) {
   // A writer can have passed its preflight before deletion committed. Reopen
   // cleanup *after* that late write, so even a failed object delete stays retryable.
   await deps.deletions?.requeueObject(row.ownerId, row.caseId, row.objectKey);
@@ -267,6 +272,13 @@ export async function handleEvidenceRead(request: Request, deps: EvidenceStorage
     const row = await deps.repository.readObject(user.userId, caseId, objectId);
     if (!row || row.deletedAt) return error('This file is not available in the current case.', 404, 'file_not_found');
     const document = publicDocument(row);
+    if (document.bytes > MAX_FILE_BYTES) {
+      // Large originals (direct uploads) stream from S3: too big for the portal server's memory. The version
+      // was pinned when the upload completed and S3 verified its SHA-256 checksum on write.
+      if (!deps.direct || !row.objectKey.startsWith('s3:') || !row.metadata.storageVersion) return error('The stored file could not be verified.', 503, 'file_unavailable');
+      const signed = await presignS3GetUrl(deps.direct.s3, { key: row.objectKey.slice(3), versionId: row.metadata.storageVersion, filename: document.name, expiresInSeconds: 300, nowMs: deps.direct.nowMs });
+      return new Response(null, { status: 302, headers: { Location: signed.url, 'Cache-Control': 'no-store' } });
+    }
     if (!deps.store) return error('Evidence storage is not configured.', 503, 'storage_unavailable');
     const object = await deps.store.get(row.objectKey);
     if (!object) return error('The stored file could not be found.', 404, 'file_not_found');

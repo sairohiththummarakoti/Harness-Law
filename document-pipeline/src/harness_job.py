@@ -16,7 +16,8 @@ Steps
   4. retraction OpenAlex is_retracted for each article DOI (never trusted from a model alone)
   5. document   evidence_document.py: one section per EB-1A criterion found, plus a summary of every other
                 document under its own heading (a chemistry book is summarized, not rejected); PDF, publish
-  6. status     the entry becomes "ready" with the PDF, or "failed" with a short reason
+  6. status     the entry becomes "ready" with the PDF, "failed" with a short reason, or "cancelled" when the
+                user pressed Stop (checked between steps and before each document)
 Never raises: a failed request is reported in index.json, so SQS does not retry it five times.
 """
 import datetime as dt
@@ -55,6 +56,18 @@ s3 = boto3.client("s3", config=Config(retries={"max_attempts": 8, "mode": "adapt
 
 def is_request(key):
     return bool(REQUEST_KEY.match(key))
+
+
+class Stopped(Exception):
+    """The user pressed Stop in the portal (it writes <request>.cancel next to the request)."""
+
+
+def stop_requested(bucket, key):
+    try:
+        s3.head_object(Bucket=bucket, Key=key[: -len(".json")] + ".cancel")
+        return True
+    except Exception:  # noqa: BLE001  (no marker: keep going)
+        return False
 
 
 # ------------------------------------------------------------------ status in index.json
@@ -206,11 +219,18 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
             raise ValueError("Choose a folder of evidence.")
         set_status(bucket, owner, entry)
 
+        def checkpoint():
+            if stop_requested(bucket, key):
+                raise Stopped()
+
+        checkpoint()
         papers, sources = folder_chunks(bucket, owner, list(dict.fromkeys(identities)))
         if not papers:
             raise ValueError("No processed documents in this folder yet. Wait until every file shows as indexed.")
         entry["progress"] = f"Reading {len(papers)} documents"
+        checkpoint()
         set_status(bucket, owner, entry)
+        stop = {"now": False}
 
         if student is None and HARNESS_MODEL_ARN:
             student = harness_model(HARNESS_MODEL_ARN)
@@ -224,6 +244,9 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
         def one(item):
             doc_id, chunks = item
             base = {"doc_id": doc_id, "file_name": chunks[0].get("file_name") or ""}
+            if stop["now"] or stop_requested(bucket, key):        # Stop pressed: skip the remaining documents
+                stop["now"] = True
+                return {**base, "kind": "unread", "rec": None, "source": None, "reason": "stopped"}
             text = article.paper_text(chunks, furniture=furniture(bucket, sources[doc_id]))
             rec, source, reason = None, None, "no article model"
             if student or teacher:                              # 1. a scholarly article by the applicant?
@@ -251,12 +274,15 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
                  request_id, len(results), by["article"], sum(1 for r in results if r["source"] == "harness"),
                  by["evidence"], by["unread"])
 
+        if stop["now"]:
+            raise Stopped()
         sections, others, supporting, not_used = ed.build(results, beneficiary)
         if not sections and not others and not supporting:
             raise ValueError(f"None of the {len(results)} documents in this folder could be read. "
                              "Check that every file shows as indexed.")
         n_exhibits = sum(len(v) for v in sections.values()) + len(others)
         entry["progress"] = f"Writing {n_exhibits} sections"
+        checkpoint()
         set_status(bucket, owner, entry)
 
         if writer is None and WRITER not in ("", "plain", "none"):
@@ -269,6 +295,7 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
         slug = re.sub(r"[^a-z0-9]+", "-", (beneficiary or folder_name).lower()).strip("-")[:40] or "documents"
         file = f"harness-{slug}-{stamp:%Y%m%d-%H%M%S}.pdf"
         local = f"/tmp/{file}"
+        checkpoint()
         pages, title, label = ed.make_pdf(sections, others, supporting, not_used, beneficiary, folder_name, local)
         s3.upload_file(local, bucket, f"users/{owner}/harness-documents/{file}",
                        ExtraArgs={"ContentType": "application/pdf", "Tagging": "harness-generated=true"})
@@ -279,6 +306,14 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
                      seconds=round(time.time() - started))
         set_status(bucket, owner, {k: v for k, v in entry.items() if v is not None})
         return "harness-document"
+    except Stopped:
+        entry.update(status="cancelled", error="Stopped.")
+        entry.pop("progress", None)
+        try:
+            set_status(bucket, owner, entry)
+        except Exception:  # noqa: BLE001
+            log.exception("Could not record the stop for %s", key)
+        return "harness-stopped"
     except Exception as e:  # noqa: BLE001  (reported to the portal, never retried by SQS)
         log.exception("Harness request %s failed", key)
         entry.update(status="failed", error=(str(e) if isinstance(e, ValueError) else

@@ -17,11 +17,11 @@ import { WorkspaceAccountMenu } from "@/components/workspace-account-menu";
 import AccountPanel from "./account/account-panel";
 import { EB1AGuide, CriterionSymbol, criterionDisplayName } from "@/components/eb1a-guide";
 import { UscisGuidanceUpdates } from "@/components/uscis-guidance-updates";
-import { EvidenceDrive } from "@/components/evidence-drive";
+import { EvidenceDrive, type PendingUpload } from "@/components/evidence-drive";
 import { EvidenceAsk } from "@/components/evidence-ask";
 import { HarnessDocuments } from "@/components/harness-documents";
 import { AnalyticsTracker } from "@/components/analytics-tracker";
-import { EvidenceRequestError, uploadEvidenceFile, readEvidenceFile, deleteEvidenceItem, renameEvidenceItem } from "@/lib/evidence-client";
+import { DirectUploadUnavailable, EvidenceRequestError, uploadEvidenceFile, uploadEvidenceFileDirect, readEvidenceFile, deleteEvidenceItem, renameEvidenceItem } from "@/lib/evidence-client";
 import DriveConnect, { type ConnectedEvidenceLocation } from "./drive-connect";
 import { requiredIntakeError } from "@/lib/intake";
 import { folderTrail } from "@/lib/evidence-folders";
@@ -121,6 +121,8 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   const deviceLocationRef = useRef<{ name: string; folderId: string; caseId: string; accountId: string; directory: boolean; selection: File[]; pending: File[] } | null>(null);
   const deletingRef = useRef(false);
   const [uploadProgress, setUploadProgress] = useState("");
+  const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);   // shown in the list before they are saved
+  const uploadBatch = useRef(0);
   const [uploadNotice, setUploadNotice] = useState("");
   const failedDirectory = useRef(false);
   const failedStripDirectoryRoot = useRef(false);
@@ -349,6 +351,21 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     return next.documents.find(document => document.objectId === result.document.objectId) ?? result.document;
   }
 
+  /** Direct browser -> S3 upload (up to 100 MB). Results can arrive in any order: the server attaches each file
+   * on top of the latest case revision, so the highest revision seen holds every file saved so far. */
+  async function retainFileDirect(file: File, folderId: string | null, onProgress: (fraction: number) => void): Promise<void> {
+    if (!user || stateRef.current.mode !== "personal" || !loaded.current) throw new Error("Open your signed-in personal case to upload files.");
+    const caseId = stateRef.current.id;
+    const result = await uploadEvidenceFileDirect(file, user.userId, caseId, folderId, onProgress);
+    if (stateRef.current.id !== caseId || stateRef.current.mode !== "personal") throw new Error("The case changed. Your upload stays with its original case.");
+    if (result.revision <= serverRevision.current && stateRef.current.documents.some(document => document.objectId === result.document.objectId)) return;
+    const next = dirty.current || result.revision <= serverRevision.current
+      ? { ...applyAction(stateRef.current, { type: "complete_upload", caseId, document: result.document, replacementSourceId: null }), revision: Math.max(result.revision, serverRevision.current) }
+      : result.state;
+    serverRevision.current = Math.max(result.revision, serverRevision.current); stateRef.current = next; setState(next);
+    if (!dirty.current) setSaveStatus("saved");
+  }
+
   async function uploadFiles(files: File[], replacementSourceId: string | null = null, folderId: string | null = null, directory = false, strict = false, stripDirectoryRoot = false) {
     if (!files.length) { if (strict) throw new Error("Choose at least one file."); return; }
     if (finishingSetupRef.current || uploadInFlight.current) { if (strict) throw new Error("Wait for the current evidence update to finish."); notify("Wait for the current evidence update to finish."); return; }
@@ -363,21 +380,51 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
       if (saving.current) throw new Error("Wait for your current changes to finish saving, then choose the folder or files again.");
       const plan = planEvidenceUpload(files, stateRef.current.folders ?? [], folderId, stateRef.current.documents.length - (replacementSourceId ? 1 : 0), directory, undefined, stripDirectoryRoot);
       if (plan.skipped.length) setUploadNotice(`Skipped ${plan.skipped.length}: ${plan.skipped.slice(0, 5).join("; ")}${plan.skipped.length > 5 ? "; plus additional unsupported files" : ""}.`);
-      if (!plan.entries.length || strict && plan.skipped.length) throw new Error(plan.skipped.length ? `Some selected files cannot be uploaded: ${plan.skipped.slice(0, 3).join("; ")}. Choose supported files up to 20 MB each.` : "No supported files were selected.");
+      if (!plan.entries.length || strict && plan.skipped.length) throw new Error(plan.skipped.length ? `Some selected files cannot be uploaded: ${plan.skipped.slice(0, 3).join("; ")}. Choose supported files up to 100 MB each (20 MB for text files).` : "No supported files were selected.");
       if (plan.folders.length) {
         let next = stateRef.current;
         for (const folder of plan.folders) next = applyAction(next, { type: "folder_create", folder });
         stateRef.current = next; setState(next); dirty.current = true; changeVersion.current++;
       }
       if (dirty.current) { await persist(); if (dirty.current) throw new Error("Your folder structure could not be saved. Resolve the save message, then retry."); }
-      for (const [index, entry] of plan.entries.entries()) {
+      const batch = `${++uploadBatch.current}`;
+      if (!replacementSourceId) setPendingUploads(plan.entries.map((entry, index) => ({ key: `${batch}:${index}`, name: entry.file.name, folderId: entry.folderId ?? null, bytes: entry.file.size, status: "queued" })));
+      let direct = !replacementSourceId;            // new files: straight to S3, several at once
+      if (direct) {
+        const queue = [...plan.entries.entries()], failures: { index: number; error: unknown }[] = [];
+        const worker = async () => {
+          for (let next = queue.shift(); next && direct; next = queue.shift()) {
+            const [index, entry] = next, key = `${batch}:${index}`;
+            setPendingUploads(items => items.map(item => item.key === key ? { ...item, status: "uploading", progress: 0 } : item));
+            try {
+              await retainFileDirect(entry.file, entry.folderId ?? null, fraction => setPendingUploads(items => items.map(item => item.key === key ? { ...item, progress: fraction } : item)));
+              completed++; setUploadProgress(`Saved ${completed} of ${plan.entries.length}`);
+              setPendingUploads(items => items.filter(item => item.key !== key));
+            } catch (error) {
+              if (error instanceof DirectUploadUnavailable) { direct = false; queue.unshift(next); return; }
+              failures.push({ index, error });
+              setPendingUploads(items => items.filter(item => item.key !== key));
+            }
+          }
+        };
+        setUploadProgress(`Uploading ${plan.entries.length} ${plan.entries.length === 1 ? "file" : "files"}…`);
+        await Promise.all(Array.from({ length: Math.min(4, plan.entries.length) }, worker));
+        if (failures.length) {
+          failedFiles.current.push(...failures.map(item => plan.entries[item.index].file));
+          setUploadError(`${failures.length} ${failures.length === 1 ? "file was" : "files were"} not saved: ${evidenceFailure(failures[0].error)}`);
+          if (strict) throw failures[0].error;
+        }
+        if (!direct) plan.entries.splice(0, plan.entries.length, ...queue.map(([, entry]) => entry));   // portal without direct uploads
+      }
+      if (!direct) for (const [index, entry] of plan.entries.entries()) {
         setUploadProgress(`Uploading ${index + 1} of ${plan.entries.length}: ${entry.file.name}`);
-        try { await retainFile(entry.file, entry.folderId, replacementSourceId); completed++; }
+        setPendingUploads(items => items.map(item => item.name === entry.file.name && item.status === "queued" ? { ...item, status: "uploading" } : item));
+        try { await retainFile(entry.file, entry.folderId, replacementSourceId); completed++; setPendingUploads(items => items.filter(item => !(item.name === entry.file.name && item.status === "uploading"))); }
         catch (error) { failedFiles.current.push(...plan.entries.slice(index).map(item => item.file)); setUploadError(evidenceFailure(error)); if (strict) throw error; break; }
       }
       if (completed) notify(`${completed} ${completed === 1 ? "file saved" : "files saved"} to Evidence${directory ? " with their folder structure" : ""}.`);
     } catch (error) { if (!failedFiles.current.length) failedFiles.current = files; setUploadError(evidenceFailure(error)); if (strict) throw new Error(`${completed ? `${completed} files saved. ` : ""}${evidenceFailure(error)} Your selected files are kept for retry.`); }
-    finally { uploadInFlight.current = false; setUploading(false); setUploadProgress(""); if (fileInput.current) fileInput.current.value = ""; if (folderInput.current) folderInput.current.value = ""; }
+    finally { uploadInFlight.current = false; setUploading(false); setUploadProgress(""); setPendingUploads([]); if (fileInput.current) fileInput.current.value = ""; if (folderInput.current) folderInput.current.value = ""; }
   }
   function retryUpload() {
     if (failedUploadContext.current !== `${user?.userId}:${stateRef.current.id}` || stateRef.current.mode !== "personal") {
@@ -786,7 +833,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   function evidenceScreen() {
     return <>
 
-      <EvidenceDrive setup={evidenceSetup} sources={user && !isSample ? <DriveConnect compact={state.documents.length > 0 || !!state.folders?.length} userId={user.userId} returnTo={evidenceSetup ? evidenceSetupEdit ? "/evidence-setup?edit=1" : "/evidence-setup" : "/workspace?view=evidence"} disabled={controlsDisabled || !state.consent} openConnectionId={openConnectionId} onCloseConnection={() => setOpenConnectionId(null)} onNotify={notify} onCaseMutation={runEvidenceMutation} onDeviceUpload={addDeviceLocation} beforeConnect={beforeEvidenceMutation} onConnectedLocationsChange={setConnectedLocations} /> : undefined} onOpenConnection={setOpenConnectionId} onRename={renameEvidence} onRenameFolder={renameFolder} onReplace={document => requestUpload(document.id, document.folderId ?? null)} onHarnessDocument={user && !isSample ? folder => void createHarnessDocument(folder) : undefined} state={state} initialFilter={evidenceFilter} navigationKey={evidenceNavigationKey} disabled={!caseLoaded || uploading || deleting || finishingSetup || saveStatus === "conflict" || saveStatus === "error"} uploading={uploading} uploadError={uploadError} onUpload={(files, folderId) => void uploadFiles(files, null, folderId)} onRequestUpload={(folderId, kind) => requestUpload(null, folderId, kind)} onDelete={deleteEvidence} onOpen={document => setModal({ kind: "evidence", sourceId: document.id })} onDownload={document => void downloadEvidence(document)} onAction={dispatch} />
+      <EvidenceDrive setup={evidenceSetup} sources={user && !isSample ? <DriveConnect compact={state.documents.length > 0 || !!state.folders?.length} userId={user.userId} returnTo={evidenceSetup ? evidenceSetupEdit ? "/evidence-setup?edit=1" : "/evidence-setup" : "/workspace?view=evidence"} disabled={controlsDisabled || !state.consent} openConnectionId={openConnectionId} onCloseConnection={() => setOpenConnectionId(null)} onNotify={notify} onCaseMutation={runEvidenceMutation} onDeviceUpload={addDeviceLocation} beforeConnect={beforeEvidenceMutation} onConnectedLocationsChange={setConnectedLocations} /> : undefined} onOpenConnection={setOpenConnectionId} onRename={renameEvidence} onRenameFolder={renameFolder} onReplace={document => requestUpload(document.id, document.folderId ?? null)} onHarnessDocument={user && !isSample ? folder => void createHarnessDocument(folder) : undefined} pendingUploads={pendingUploads} state={state} initialFilter={evidenceFilter} navigationKey={evidenceNavigationKey} disabled={!caseLoaded || uploading || deleting || finishingSetup || saveStatus === "conflict" || saveStatus === "error"} uploading={uploading} uploadError={uploadError} onUpload={(files, folderId) => void uploadFiles(files, null, folderId)} onRequestUpload={(folderId, kind) => requestUpload(null, folderId, kind)} onDelete={deleteEvidence} onOpen={document => setModal({ kind: "evidence", sourceId: document.id })} onDownload={document => void downloadEvidence(document)} onAction={dispatch} />
       {uploadProgress && <p className="field-help" role="status">{uploadProgress}</p>}
       {uploadNotice && <p className="field-help" role="status">{uploadNotice}</p>}
       {uploadError && failedFiles.current.length > 0 && <button className="button secondary small" disabled={uploading || deleting || saveStatus === "conflict"} onClick={retryUpload}>Retry upload</button>}
