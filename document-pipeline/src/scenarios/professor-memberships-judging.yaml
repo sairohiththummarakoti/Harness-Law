@@ -1,0 +1,36 @@
+id: professor-memberships-judging
+version: 1
+description: University faculty member with society memberships, judging and teaching leadership
+criteria:
+- ii
+- iv
+- vi
+- viii
+profile_keywords:
+- professor
+- faculty
+- university
+- department
+- tenure
+- dean
+- fellow
+search_queries:
+  ii:
+  - membership requiring outstanding achievement
+  - elected fellow of a society
+  - membership criteria judged by experts
+  iv:
+  - invitation to review a manuscript
+  - reviewer or referee for a journal or conference
+  - judge on a panel or competition
+  - editorial board member
+  vi:
+  - published article in a peer-reviewed journal
+  - conference paper or proceedings
+  - book or book chapter authored
+  viii:
+  - leading or critical role in an organization
+  - founder, director or head of a team
+  - letter describing the applicant's role and its importance
+instructions: For memberships, quote the admission requirements stated in the sources. Separate peer review from
+  thesis examination or grant panels.

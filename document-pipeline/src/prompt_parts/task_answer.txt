@@ -1,0 +1,4 @@
+version: 1
+Question: {question}
+
+Answer with citations:

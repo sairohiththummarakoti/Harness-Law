@@ -1,0 +1,29 @@
+id: executive-high-salary
+version: 1
+description: Senior executive relying on a critical role and high remuneration
+criteria:
+- viii
+- ix
+- iii
+profile_keywords:
+- executive
+- vice president
+- vp
+- director
+- managing
+- salary
+- compensation
+search_queries:
+  viii:
+  - leading or critical role in an organization
+  - founder, director or head of a team
+  - letter describing the applicant's role and its importance
+  ix:
+  - salary or compensation compared with others in the field
+  - pay statement, offer letter or tax document
+  iii:
+  - article about the applicant in the press
+  - media coverage or interview featuring the applicant
+  - magazine or newspaper story about the work
+instructions: Report salary figures with currency, period and source document exactly as written; compare only with
+  benchmarks the sources contain.

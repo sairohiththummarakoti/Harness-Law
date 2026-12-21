@@ -1,0 +1,35 @@
+id: founder-leading-role-press
+version: 1
+description: Startup founder or executive relying on a leading role, press coverage and funding
+criteria:
+- viii
+- iii
+- ix
+- x
+profile_keywords:
+- founder
+- startup
+- co-founder
+- ceo
+- cto
+- company
+- funding
+- venture
+- investors
+search_queries:
+  viii:
+  - leading or critical role in an organization
+  - founder, director or head of a team
+  - letter describing the applicant's role and its importance
+  iii:
+  - article about the applicant in the press
+  - media coverage or interview featuring the applicant
+  - magazine or newspaper story about the work
+  ix:
+  - salary or compensation compared with others in the field
+  - pay statement, offer letter or tax document
+  x:
+  - 'commercial success: box office, sales or streaming figures'
+  - revenue or ticket sales from performances
+instructions: State the applicant's title, the organization and dates. For press, name the outlet, date and whether
+  the article is about the applicant or the company.

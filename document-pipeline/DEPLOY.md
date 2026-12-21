@@ -267,3 +267,47 @@ aws events put-targets --rule harness-model-warm --region $REGION --targets "Id=
 2. Train on Kaggle with `distill/train/harness-kaggle-v2.ipynb` (dataset `harness-data-v2`), import
    `harness-model-v2/` like v1.
 3. Switch the worker: `HARNESS_MODEL_ARN=<v2 ARN>`, `HARNESS_CLASSIFIER=harness`, `HARNESS_WRITER=harness`.
+
+### Context manager and prompt assembler (rag-ask, `ASK_CONTEXT`)
+
+`rag-ask` has two paths. `v1` (default) is the original: one search, the fixed evidence prompt. `v2` adds the
+scenario router (`src/scenario_router.py`, library in `src/scenarios/*.yaml`), the context manager
+(`src/context_manager.py`: search per criterion, quality filter, duplicate removal, score floor, token budget)
+and the prompt assembler (`src/prompt_assembler.py`, parts in `src/prompt_parts/`, each with a version).
+The answer model and the rules text are the same in both. v2 responses carry a `context` block (scenario,
+prompt parts and hash, what was dropped and why); logs carry the same, never the text.
+
+Scenario tests (offline, also run by pytest):
+```bash
+python eval/run_scenarios.py
+```
+Compare v1 and v2 on a real case (your AWS login; prints to your terminal only):
+```bash
+python eval/run_scenarios.py --live --user-id <64-hex user id> --case <folder> --limit 5
+```
+Turn v2 on for rag-ask (keeps the other environment variables), and back with `v1`:
+```bash
+aws lambda get-function-configuration --function-name rag-ask --region us-east-2 --query Environment.Variables --output json > /tmp/env.json
+python3 -c "import json;d=json.load(open('/tmp/env.json')) or {};d['ASK_CONTEXT']='v2';print(json.dumps({'Variables':d}))" > /tmp/env2.json
+aws lambda update-function-configuration --function-name rag-ask --region us-east-2 --environment file:///tmp/env2.json
+```
+Add a scenario: copy `src/scenarios/general.yaml`, set `id`, `criteria`, `profile_keywords`, `search_queries`
+and `instructions`, add a case to `eval/scenarios/sample_cases.jsonl`, run the scenario tests.
+
+Harness job (`evidence-worker`, `HARNESS_CONTEXT`): `v2` cleans each folder before the Harness model reads it
+(`context_manager.clean_folder`): scrambled or non-text chunks are dropped, a file with nothing readable left is
+listed as "text could not be read", and a file that repeats a fuller one in the folder is listed as "copy of
+<file>" and read once. Default `v1` keeps today's behaviour. Compare both on one case from your laptop
+(read-only in AWS; PDFs are saved locally, so use public, fictional or your own test cases only):
+```bash
+python eval/run_harness_local.py --owner <64-hex user id> --case <case folder> --limit 20
+```
+Turn it on: the same three commands as for rag-ask, with `--function-name evidence-worker` and `d['HARNESS_CONTEXT']='v2'`.
+
+Harness model prompts (`src/prompt_assembler.py`, `harness_prompt()`): every call to the Harness model names its task
+(read, classify, write) and the assembler builds the prompt from the same constants the training data used
+(`article.STUDENT_PROMPT`, `evidence_document.CLASSIFY_PROMPT`, `harness_document.WRITER_PROMPT`). Each prompt is
+versioned by a fingerprint of its text and checked against `TRAINED` (the v2 fingerprints): a mismatch is logged and
+shown as `promptWarning` in the request status, and `tests/test_context_manager.py` fails, so a prompt edit is
+always deliberate. After retraining on a changed prompt, update `TRAINED`. The bytes sent to the model are
+unchanged (a test compares them with the training format), so this needs no switch.

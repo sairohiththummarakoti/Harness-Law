@@ -333,16 +333,70 @@ def test_v2_one_model_does_everything(monkeypatch):
     award = {"criterion": "awards", "document_type": "award certificate", "title": "Certificate of Excellence",
              "beneficiary_named": True, "facts": [{"fact": "Best Paper Award.", "quote": "received the Best Paper Award"}],
              "summary": "A Best Paper Award."}
-    systems = []
+    tasks = []
 
-    def model(system, user, max_tokens=1500):
-        systems.append(system[:40])
-        if system.startswith("You read one research paper"):
+    def model(task, user, max_tokens=None):               # the job names the task; the assembler builds the prompt
+        tasks.append(task)
+        if task == "read":
             return json.dumps(RECORD) if "Comparison of IoT" in user else "{}"
-        if system.startswith("You sort evidence"):
+        if task == "classify":
             return json.dumps(award)
         return json.dumps({"authorship": "Keshav Kaushik is the second of three authors of this article in Processes.",
                            "scholarly_work": "The study compares protocols and reports how they behave under attack."})
     assert harness_job.run(BUCKET, KEY, student=model, openalex=lambda d: False) == "harness-document"
-    assert {s[:20] for s in systems} == {"You read one researc", "You sort evidence fo", "You draft one articl"}
+    assert set(tasks) == {"read", "classify", "write"}
     assert index(fake)[0]["sections"] == {"awards": 1, "scholarly_articles": 1}
+
+
+def test_context_v2_reads_a_copy_once_and_skips_scrambled_files(monkeypatch):
+    fake = FakeS3()
+    monkeypatch.setattr(harness_job, "s3", fake)
+    monkeypatch.setattr(harness_job, "CONTEXT", "v2")
+    setup(fake, papers=2)                                       # paper0 and paper1 hold the same text: a copy
+    scrambled = "i u r d n s b p o e s s e i e l n l y i i r t c t f n t o f i u y e o n s n r p m g " * 6
+    base = f"derived/users/{OWNER}/Papers/files/{FOLDER}/upload-9"
+    fake.objects[f"{base}/chunks.jsonl"] = json.dumps({"doc_id": "upload-9", "file_name": "scan.pdf", "text": scrambled}) + "\n"
+    PAPER2 = PAPER.replace("We compare protocols.", "We compare protocols again.")
+    fake.objects[f"derived/users/{OWNER}/Papers/files/{FOLDER}/upload-1/chunks.jsonl"] = "\n".join(
+        json.dumps({"doc_id": "upload-1", "file_name": "paper1.pdf", "text": t, "chunk_index": i})
+        for i, t in enumerate([PAPER, PAPER + " Part two."])) + "\n"
+    fake.objects[f"derived/users/{OWNER}/Papers/files/{FOLDER}/upload-0/chunks.jsonl"] = "\n".join(
+        json.dumps({"doc_id": "upload-0", "file_name": "paper0.pdf", "text": t, "chunk_index": i})
+        for i, t in enumerate([PAPER, PAPER + " Part two.", PAPER2])) + "\n"
+    seen = []
+
+    def student(system, user):
+        seen.append(user)
+        return json.dumps(RECORD)
+
+    assert harness_job.run(BUCKET, KEY, student=student, writer=writer, openalex=lambda d: False) == "harness-document"
+    entry = index(fake)[0]
+    assert len(seen) == 1                                       # only paper0 went to the model
+    assert entry["extracted"]["skipped"] == 2 and entry["extracted"]["chunksDropped"] == {"scrambled": 1}
+
+
+def test_harness_model_builds_prompts_with_the_assembler(monkeypatch):
+    """Every call is assembled, recorded (no text) and byte-identical to the training format."""
+    import article
+    import prompt_assembler as pa
+    sent = []
+
+    class Client:
+        class exceptions:
+            class ModelNotReadyException(Exception):
+                pass
+
+        def invoke_model(self, modelId, body, accept, contentType):
+            sent.append(json.loads(body))
+            return {"body": io.BytesIO(json.dumps({"choices": [{"text": "{}"}]}).encode())}
+    monkeypatch.setattr(harness_job.boto3, "client", lambda *a, **k: Client())
+    ask = harness_job.harness_model("arn:test")
+    msg = article.message("Paper text", "Keshav Kaushik")
+    ask("read", msg)
+    ask("classify", pa.harness_classify_message("Doc", "Keshav Kaushik"))
+    assert sent[0]["prompt"] == harness_job.qwen3_prompt(article.STUDENT_PROMPT, msg)       # same as training
+    assert sent[0]["max_tokens"] == 1500
+    assert [e["task"] for e in ask.log] == ["read", "classify"] and all(e["trained"] for e in ask.log)
+    assert "Paper text" not in json.dumps(ask.log)                                            # no text recorded
+    parts, untrained = harness_job.prompt_summary(ask)
+    assert parts == {"read": "harness_read#cde4b65d", "classify": "harness_classify#c0a01f57"} and untrained == []

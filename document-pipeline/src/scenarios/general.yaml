@@ -1,0 +1,56 @@
+id: general
+version: 1
+description: 'Fallback: any applicant; covers all ten criteria'
+criteria:
+- i
+- ii
+- iii
+- iv
+- v
+- vi
+- vii
+- viii
+- ix
+- x
+profile_keywords: []
+search_queries:
+  i:
+  - award or prize received
+  - honor or medal for excellence
+  - selection criteria and number of winners
+  ii:
+  - membership requiring outstanding achievement
+  - elected fellow of a society
+  - membership criteria judged by experts
+  iii:
+  - article about the applicant in the press
+  - media coverage or interview featuring the applicant
+  - magazine or newspaper story about the work
+  iv:
+  - invitation to review a manuscript
+  - reviewer or referee for a journal or conference
+  - judge on a panel or competition
+  - editorial board member
+  v:
+  - original contribution of major significance
+  - citations and impact of the work
+  - work adopted or used by others
+  - patent or licensed technology
+  vi:
+  - published article in a peer-reviewed journal
+  - conference paper or proceedings
+  - book or book chapter authored
+  vii:
+  - exhibition or showcase of the applicant's work
+  - gallery or festival display
+  viii:
+  - leading or critical role in an organization
+  - founder, director or head of a team
+  - letter describing the applicant's role and its importance
+  ix:
+  - salary or compensation compared with others in the field
+  - pay statement, offer letter or tax document
+  x:
+  - 'commercial success: box office, sales or streaming figures'
+  - revenue or ticket sales from performances
+instructions: Answer only what is asked; name the criterion a fact relates to only if the question asks for it.

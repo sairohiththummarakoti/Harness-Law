@@ -85,6 +85,11 @@ ASK_MAX_USERS = int(_env("ASK_MAX_USERS", "500"))
 # Chunks scoring below this are dropped before the LLM sees them (0 = off). Titan + cosinesimil
 # scores are (1 + cosine) / 2, so unrelated text usually lands around 0.5-0.6; tune on real questions.
 ASK_MIN_SCORE = float(_env("ASK_MIN_SCORE", "0"))
+# Context manager + prompt assembler for rag-ask: "v1" = the original single search and fixed prompt,
+# "v2" = scenario router -> context manager (per-criterion search, quality filter, duplicates, budget)
+# -> prompt assembler. Switch with the Lambda environment variable; no deploy needed to go back.
+ASK_CONTEXT = _env("ASK_CONTEXT", "v1")
+ASK_EVIDENCE_BUDGET = int(_env("ASK_EVIDENCE_BUDGET", "10000"))   # tokens of evidence in one prompt
 
 
 def relative_key(key, prefix):

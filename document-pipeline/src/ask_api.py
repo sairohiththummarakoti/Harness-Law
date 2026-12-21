@@ -12,6 +12,8 @@ Request (JSON):
       "case": "Awards",            # optional: one evidence folder (the slug in the S3 key)
       "file_id": "<upload hash>",  # optional: one document
       "k": 6,                      # optional: chunks to retrieve (1..ASK_MAX_K)
+      "scenario": "researcher-articles-judging",   # optional (ASK_CONTEXT=v2): scenario id
+      "case_criteria": ["vi", "iv"],               # optional (ASK_CONTEXT=v2): criteria claimed on the case
       "actor": {"id": "<sha256>", "role": "applicant|attorney|admin|owner"}   # for logs only
     }
 
@@ -19,7 +21,8 @@ Response (JSON):
     {"ok": true, "found": true, "answer": "... [1] ... [2]",
      "citations": [{"n": 1, "cited": true, "file_id", "file_name", "case", "source_key",
                     "pages", "section", "score", "snippet"}, ...],
-     "usage": {...}, "model": "..."}
+     "usage": {...}, "model": "...",
+     "context": {"scenario", "parts", "prompt_hash", "kept", "searches", "criteria", "dropped", ...}}  # v2 only
     {"ok": false, "error": "bad_request" | "internal", "message": "..."}
 """
 import json
@@ -36,6 +39,7 @@ log.setLevel(logging.INFO)
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 SLUG = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 ROLES = {"applicant", "attorney", "admin", "owner"}
+CRITERIA = ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x")
 
 EVIDENCE_PROMPT = (
     "You help an immigration applicant and their attorney find facts in the applicant's own evidence "
@@ -101,8 +105,15 @@ def parse_request(event):
     if user_ids is None and role not in {"admin", "owner", "unknown"}:
         raise BadRequest("Only administrators can search every user.")
 
+    scenario = event.get("scenario")
+    if scenario is not None and not (isinstance(scenario, str) and SLUG.match(scenario)):
+        raise BadRequest("scenario must be a scenario id.")
+    case_criteria = event.get("case_criteria") or []
+    if not (isinstance(case_criteria, list) and all(c in CRITERIA for c in case_criteria)):
+        raise BadRequest("case_criteria must be a list of criteria i..x.")
+
     return {"question": question, "user_ids": user_ids, "case": case, "file_id": file_id, "k": k,
-            "role": role, "actor_id": actor_id}
+            "role": role, "actor_id": actor_id, "scenario": scenario, "case_criteria": case_criteria}
 
 
 def citations(result):
@@ -125,7 +136,37 @@ def citations(result):
     return out
 
 
+def ask_v2(req):
+    """Scenario router -> context manager -> prompt assembler -> the same answer model."""
+    import context_manager
+    import prompt_assembler
+    import scenario_router
+
+    scenario, why = scenario_router.pick(req["question"], req.get("scenario"), req.get("case_criteria"))
+    criteria = scenario_router.criteria_in(req["question"])
+    ctx = context_manager.gather(req["question"], scenario, criteria, k=req["k"], user_ids=req["user_ids"],
+                                 case=req["case"], doc_id=req["file_id"], index=settings.EVIDENCE_INDEX,
+                                 min_score=settings.ASK_MIN_SCORE, budget_tokens=settings.ASK_EVIDENCE_BUDGET)
+    context = {"scenario": scenario.ref, "scenario_reason": why, **ctx.summary()}
+    if not ctx.hits:
+        return {"ok": True, "found": False, "answer": NOT_FOUND, "citations": [], "usage": {},
+                "model": settings.LLM_MODEL_ID, "context": context}
+    prompt = prompt_assembler.assemble_answer(req["question"], scenario, ctx.hits, criteria)
+    text, usage = rag_answer.call_llm(prompt.user, system=prompt.system)
+    cited = [n for n in rag_answer.cited_numbers(text) if 1 <= n <= len(ctx.hits)]
+    context.update(parts=prompt.ref, prompt_hash=prompt.hash, prompt_tokens=prompt.tokens())
+    return {"ok": True, "found": True, "answer": text,
+            "citations": citations({"sources": ctx.hits, "cited": cited}),
+            "usage": usage or {}, "model": settings.LLM_MODEL_ID, "context": context}
+
+
+NOT_FOUND = ("I couldn't find this in the uploaded documents. Try rephrasing, or check that the file has "
+             "finished processing.")
+
+
 def ask(req):
+    if settings.ASK_CONTEXT == "v2":
+        return ask_v2(req)
     result = rag_answer.answer(
         req["question"], k=req["k"], doc_id=req["file_id"], include_back_matter=True,
         user_ids=req["user_ids"], case=req["case"], index=settings.EVIDENCE_INDEX,
@@ -134,8 +175,7 @@ def ask(req):
     return {
         "ok": True,
         "found": found,
-        "answer": result["answer"] if found else
-        "I couldn't find this in the uploaded documents. Try rephrasing, or check that the file has finished processing.",
+        "answer": result["answer"] if found else NOT_FOUND,
         "citations": citations(result),
         "usage": result.get("usage") or {},
         "model": settings.LLM_MODEL_ID,
@@ -157,7 +197,11 @@ def handler(event, context):
     except Exception:
         log.exception("ask failed actor=%s role=%s scope=%s", req["actor_id"][:12], req["role"], scope)
         return {"ok": False, "error": "internal", "message": "The evidence search is temporarily unavailable."}
-    log.info("ask actor=%s role=%s scope=%s case=%s k=%d found=%s sources=%d cited=%d ms=%d",
+    ctx = out.get("context") or {}
+    log.info("ask actor=%s role=%s scope=%s case=%s k=%d found=%s sources=%d cited=%d ms=%d "
+             "context=%s scenario=%s parts=%s prompt=%s dropped=%s",
              req["actor_id"][:12], req["role"], scope, req["case"] or "-", req["k"], out["found"],
-             len(out["citations"]), sum(c["cited"] for c in out["citations"]), (time.time() - started) * 1000)
+             len(out["citations"]), sum(c["cited"] for c in out["citations"]), (time.time() - started) * 1000,
+             settings.ASK_CONTEXT, ctx.get("scenario", "-"), ctx.get("parts", "-"), ctx.get("prompt_hash", "-"),
+             json.dumps(ctx.get("dropped", {}), sort_keys=True))
     return out
