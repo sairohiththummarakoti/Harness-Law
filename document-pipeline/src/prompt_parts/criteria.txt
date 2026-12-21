@@ -1,0 +1,11 @@
+version: 1
+i: Awards — nationally or internationally recognized prizes or awards for excellence
+ii: Memberships — in associations that require outstanding achievements, judged by recognized experts
+iii: Media — published material about the applicant in professional or major media
+iv: Judging — judging the work of others, as an individual or on a panel
+v: Original contributions — of major significance in the field
+vi: Scholarly articles — authorship in professional journals or other major media
+vii: Exhibitions — display of the applicant's work at artistic exhibitions or showcases
+viii: Leading or critical role — for distinguished organizations
+ix: High salary — or other significantly high remuneration compared with others in the field
+x: Commercial success — in the performing arts

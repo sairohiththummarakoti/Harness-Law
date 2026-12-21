@@ -8,3 +8,4 @@ pytest
 boto3
 opensearch-py>=2.4
 requests
+pyyaml

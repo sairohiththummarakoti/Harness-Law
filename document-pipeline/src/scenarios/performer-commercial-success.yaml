@@ -1,0 +1,36 @@
+id: performer-commercial-success
+version: 1
+description: Musician, actor or performer relying on commercial success, awards and media
+criteria:
+- x
+- i
+- iii
+- viii
+profile_keywords:
+- musician
+- actor
+- performer
+- album
+- film
+- tour
+- concert
+- box office
+- streaming
+search_queries:
+  x:
+  - 'commercial success: box office, sales or streaming figures'
+  - revenue or ticket sales from performances
+  i:
+  - award or prize received
+  - honor or medal for excellence
+  - selection criteria and number of winners
+  iii:
+  - article about the applicant in the press
+  - media coverage or interview featuring the applicant
+  - magazine or newspaper story about the work
+  viii:
+  - leading or critical role in an organization
+  - founder, director or head of a team
+  - letter describing the applicant's role and its importance
+instructions: Give sales, streaming or box-office figures with their period and source. Name the production and
+  the applicant's role in it.

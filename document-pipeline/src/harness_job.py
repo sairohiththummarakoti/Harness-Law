@@ -46,6 +46,8 @@ TEACHER = os.environ.get("HARNESS_TEACHER", "none")
 # sorts every non-article document to its EB-1A criterion; "harness" = the Harness model itself (v2)
 CLASSIFIER = os.environ.get("HARNESS_CLASSIFIER", os.environ.get("LLM_MODEL_ID", "qwen.qwen3-235b-a22b-2507-v1:0"))
 WRITER = os.environ.get("HARNESS_WRITER", "plain")
+# "v2" = clean each folder first (context_manager.clean_folder): drop scrambled text, read copies once
+CONTEXT = os.environ.get("HARNESS_CONTEXT", "v1")
 WORKERS = int(os.environ.get("HARNESS_WORKERS", "8"))
 MIN_CHARS = 200                     # same chunk filter as the training data (make_pairs --min-chars)
 KEY_FIELDS = ("publication_type", "title", "authors")
@@ -91,13 +93,16 @@ def set_status(bucket, owner, entry):
 
 # ------------------------------------------------------------------ read the folder
 
-def folder_chunks(bucket, owner, folder_identities):
-    """{doc_id: [chunks]} and {doc_id: docling.json key} for every processed upload in the folders."""
+def folder_chunks(bucket, owner, folder_identities, prefix=None):
+    """{doc_id: [chunks]} and {doc_id: docling.json key} for every processed upload in the folders
+    (or, for local testing, everything under derived/users/<owner>/<prefix>)."""
     import make_pairs
     papers, sources = {}, {}
     markers = [f"/files/{f}/" for f in folder_identities]
-    keys = [o["Key"] for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=f"derived/users/{owner}/")
-            for o in page.get("Contents", []) if o["Key"].endswith("/chunks.jsonl") and any(m in o["Key"] for m in markers)]
+    root = f"derived/users/{owner}/" + (prefix.strip("/") + "/" if prefix else "")
+    keys = [o["Key"] for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=root)
+            for o in page.get("Contents", []) if o["Key"].endswith("/chunks.jsonl")
+            and (prefix or any(m in o["Key"] for m in markers))]
 
     def read(k):
         chunks = make_pairs.read_jsonl(s3.get_object(Bucket=bucket, Key=k)["Body"].read().decode("utf-8"))
@@ -129,11 +134,28 @@ def qwen3_prompt(system, user):
 
 
 def harness_model(arn, region=REGION):
+    """ask(task, user) for the imported Harness model. task = read | classify | write: the prompt is built by
+    the prompt assembler (versioned, checked against what the model was trained on). Every call is recorded
+    in ask.log (task, prompt parts, trained, hash, tokens; never the text). A raw system text in place of a
+    task still works, for scripts written before the assembler."""
+    import threading
+
+    import prompt_assembler as pa
     client = boto3.client("bedrock-runtime", region_name=region,
                           config=Config(read_timeout=300, retries={"max_attempts": 3}))
+    lock = threading.Lock()
 
-    def ask(system, user, max_tokens=1500):
-        body = json.dumps({"prompt": qwen3_prompt(system, user), "max_tokens": max_tokens, "temperature": 0})
+    def ask(task_or_system, user, max_tokens=None):
+        if task_or_system in pa.TRAINED:
+            prompt = pa.harness_prompt(task_or_system, user)
+            max_tokens = max_tokens or pa.HARNESS_MAX_TOKENS[task_or_system]
+            with lock:
+                ask.log.append({"task": task_or_system, "parts": prompt.ref, "trained": prompt.trained,
+                                "hash": prompt.hash, "tokens": prompt.tokens()})
+            text = prompt.raw()
+        else:
+            text, max_tokens = qwen3_prompt(task_or_system, user), max_tokens or 1500
+        body = json.dumps({"prompt": text, "max_tokens": max_tokens, "temperature": 0})
         for _ in range(10):                                  # cold start: the model loads on the first call
             try:
                 resp = json.loads(client.invoke_model(modelId=arn, body=body, accept="application/json",
@@ -147,7 +169,17 @@ def harness_model(arn, region=REGION):
             c = resp["choices"][0]
             return c.get("text") or (c.get("message") or {}).get("content", "")
         return resp.get("generation") or resp.get("outputs", [{}])[0].get("text", "")
+    ask.log = []
     return ask
+
+
+def prompt_summary(student):
+    """{"read": "harness_read#cde4b65d", ...} for the request status, plus the tasks whose prompt differs from
+    what the model was trained on (empty when all match)."""
+    log_ = getattr(student, "log", None) or []
+    parts = {e["task"]: e["parts"] for e in log_}
+    untrained = sorted({e["task"] for e in log_ if not e["trained"]})
+    return parts, untrained
 
 
 def extract_paper(text, beneficiary, student, teacher):
@@ -158,7 +190,7 @@ def extract_paper(text, beneficiary, student, teacher):
     reason = "no harness model"
     if student:
         try:
-            rec, reason = article.check(labels.parse(student(article.STUDENT_PROMPT, message)), text, beneficiary)
+            rec, reason = article.check(labels.parse(student("read", message)), text, beneficiary)
             if rec and all(rec.get(k) for k in KEY_FIELDS):
                 return rec, "harness", None
             reason = reason or "key field missing"
@@ -189,6 +221,37 @@ def openalex_retracted(doi, timeout=8):
             return bool(json.loads(r.read()).get("is_retracted"))
     except Exception:  # noqa: BLE001
         return None
+
+
+def read_document(doc_id, chunks, *, beneficiary, student, teacher, classifier, openalex, furniture_text=""):
+    """One document -> {"kind": article | evidence | unread, "rec", "source", "reason"}."""
+    import article
+    import evidence_document as ed
+    base = {"doc_id": doc_id, "file_name": chunks[0].get("file_name") or ""}
+    text = article.paper_text(chunks, furniture=furniture_text)
+    rec, source, reason = None, None, "no article model"
+    if student or teacher:                              # 1. a scholarly article by the applicant?
+        rec, source, reason = extract_paper(text, beneficiary, student, teacher)
+    if ed.is_article(rec):
+        if openalex(rec.get("doi")):
+            rec["retracted"] = True
+        return {**base, "kind": "article", "rec": rec, "source": source}
+    if classifier:                                      # 2. any other EB-1A evidence
+        try:
+            cls, why = ed.classify(classifier, text, beneficiary)
+        except Exception as e:  # noqa: BLE001
+            cls, why = None, type(e).__name__
+        if cls:
+            return {**base, "kind": "evidence", "rec": cls, "source": "classifier"}
+        reason = f"{reason}; classifier: {why}"
+    if rec:                                             # an article record without the applicant
+        return {**base, "kind": "article", "rec": rec, "source": source}
+    return {**base, "kind": "unread", "rec": None, "source": None, "reason": reason}
+
+
+def skipped_result(doc_id, chunks, note):
+    return {"doc_id": doc_id, "file_name": (chunks[0].get("file_name") if chunks else "") or "", "kind": "unread",
+            "rec": None, "source": None, "reason": note, "note": note}
 
 
 # ------------------------------------------------------------------ the job
@@ -237,40 +300,34 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
         if teacher is None and TEACHER not in ("", "none"):
             teacher = make_pairs.bedrock_teacher(TEACHER, REGION, 16000, article.TEACHER_PROMPT)
         if classifier is None and CLASSIFIER == "harness" and student:          # Harness model v2: one model for all
-            classifier = lambda m: (student(ed.CLASSIFY_PROMPT, m, 1500), {})  # noqa: E731
+            classifier = lambda m: (student("classify", m), {})  # noqa: E731
         elif classifier is None and CLASSIFIER not in ("", "none", "harness"):
             classifier = make_pairs.bedrock_teacher(CLASSIFIER, REGION, 2000, ed.CLASSIFY_PROMPT)
         if openalex is None:
             openalex = openalex_retracted
 
+        skipped, cleaned = {}, {}
+        if CONTEXT == "v2":                                    # drop scrambled text, read copies once
+            import context_manager
+            originals = papers
+            papers, skipped, cleaned = context_manager.clean_folder(papers)
+            skipped = {d: (originals[d], note) for d, note in skipped.items()}
+            log.info("Harness request %s: clean-up dropped chunks %s, skipped documents %d",
+                     request_id, json.dumps(cleaned, sort_keys=True), len(skipped))
+
         def one(item):
             doc_id, chunks = item
-            base = {"doc_id": doc_id, "file_name": chunks[0].get("file_name") or ""}
             if stop["now"] or stop_requested(bucket, key):        # Stop pressed: skip the remaining documents
                 stop["now"] = True
-                return {**base, "kind": "unread", "rec": None, "source": None, "reason": "stopped"}
-            text = article.paper_text(chunks, furniture=furniture(bucket, sources[doc_id]))
-            rec, source, reason = None, None, "no article model"
-            if student or teacher:                              # 1. a scholarly article by the applicant?
-                rec, source, reason = extract_paper(text, beneficiary, student, teacher)
-            if ed.is_article(rec):
-                if openalex(rec.get("doi")):
-                    rec["retracted"] = True
-                return {**base, "kind": "article", "rec": rec, "source": source}
-            if classifier:                                      # 2. any other EB-1A evidence
-                try:
-                    cls, why = ed.classify(classifier, text, beneficiary)
-                except Exception as e:  # noqa: BLE001
-                    cls, why = None, type(e).__name__
-                if cls:
-                    return {**base, "kind": "evidence", "rec": cls, "source": "classifier"}
-                reason = f"{reason}; classifier: {why}"
-            if rec:                                             # an article record without the applicant
-                return {**base, "kind": "article", "rec": rec, "source": source}
-            return {**base, "kind": "unread", "rec": None, "source": None, "reason": reason}
+                return {"doc_id": doc_id, "file_name": chunks[0].get("file_name") or "", "kind": "unread",
+                        "rec": None, "source": None, "reason": "stopped"}
+            return read_document(doc_id, chunks, beneficiary=beneficiary, student=student, teacher=teacher,
+                                 classifier=classifier, openalex=openalex,
+                                 furniture_text=furniture(bucket, sources[doc_id]))
 
         with ThreadPoolExecutor(max_workers=WORKERS) as pool:
             results = list(pool.map(one, papers.items()))
+        results += [skipped_result(d, chunks, note) for d, (chunks, note) in skipped.items()]
         by = {k: sum(1 for r in results if r["kind"] == k) for k in ("article", "evidence", "unread")}
         log.info("Harness request %s: %d documents, articles %d (harness %d), other evidence %d, unread %d",
                  request_id, len(results), by["article"], sum(1 for r in results if r["source"] == "harness"),
@@ -288,13 +345,16 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
         set_status(bucket, owner, entry)
 
         if writer is None and WRITER == "harness" and student:
-            writer = lambda m: (student(hd.WRITER_PROMPT, m, 800), {})  # noqa: E731
+            writer = lambda m: (student("write", m), {})  # noqa: E731
         elif writer is None and WRITER not in ("", "plain", "none", "harness"):
             writer = make_pairs.bedrock_teacher(WRITER, REGION, 8000, hd.WRITER_PROMPT)
         if writer and remaining_ms() / 1000 > RESERVE_SECONDS:     # optional model-written article paragraphs
             with ThreadPoolExecutor(max_workers=WORKERS) as pool:
                 list(pool.map(lambda r: hd.write_one(writer, r, beneficiary), sections.get("scholarly_articles", [])))
 
+        prompts, untrained = prompt_summary(student)
+        if untrained:                                        # the model is reading prompts it was not trained on
+            log.warning("Harness request %s: prompts differ from training for %s", request_id, ", ".join(untrained))
         stamp = dt.datetime.now(dt.timezone.utc)
         slug = re.sub(r"[^a-z0-9]+", "-", (beneficiary or folder_name).lower()).strip("-")[:40] or "documents"
         file = f"harness-{slug}-{stamp:%Y%m%d-%H%M%S}.pdf"
@@ -306,8 +366,10 @@ def run(bucket, key, remaining_ms=lambda: 900_000, student=None, teacher=None, w
         os.remove(local)
         entry.update(status="ready", file=file, title=title, criterion=label, papers=n_exhibits, pages=pages,
                      progress=None, sections={**{c: len(v) for c, v in sections.items()}, **({"other": len(others)} if others else {})},
-                     extracted={"articles": by["article"], "other": by["evidence"], "unread": by["unread"]},
-                     seconds=round(time.time() - started))
+                     extracted={"articles": by["article"], "other": by["evidence"], "unread": by["unread"],
+                                **({"skipped": len(skipped), "chunksDropped": cleaned} if CONTEXT == "v2" else {})},
+                     seconds=round(time.time() - started), prompts=prompts or None,
+                     promptWarning=(f"prompt differs from training: {', '.join(untrained)}" if untrained else None))
         set_status(bucket, owner, {k: v for k, v in entry.items() if v is not None})
         return "harness-document"
     except Stopped:

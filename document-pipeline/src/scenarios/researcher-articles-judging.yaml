@@ -1,0 +1,39 @@
+id: researcher-articles-judging
+version: 1
+description: Academic or industry researcher relying on publications, peer review and citations
+criteria:
+- vi
+- iv
+- v
+- i
+profile_keywords:
+- research
+- researcher
+- phd
+- postdoc
+- scientist
+- lab
+- publication
+- journal
+- citation
+search_queries:
+  vi:
+  - published article in a peer-reviewed journal
+  - conference paper or proceedings
+  - book or book chapter authored
+  iv:
+  - invitation to review a manuscript
+  - reviewer or referee for a journal or conference
+  - judge on a panel or competition
+  - editorial board member
+  v:
+  - original contribution of major significance
+  - citations and impact of the work
+  - work adopted or used by others
+  - patent or licensed technology
+  i:
+  - award or prize received
+  - honor or medal for excellence
+  - selection criteria and number of winners
+instructions: Group publications by venue and year. For judging, list each journal or conference reviewed for and
+  the dates. For contributions, state citation counts and who used the work exactly as the sources say.

@@ -1,0 +1,38 @@
+id: physician-clinical-research
+version: 1
+description: Physician or clinical researcher with publications, judging and clinical leadership
+criteria:
+- vi
+- iv
+- v
+- viii
+profile_keywords:
+- physician
+- doctor
+- clinical
+- hospital
+- patients
+- trial
+- medical
+- surgeon
+search_queries:
+  vi:
+  - published article in a peer-reviewed journal
+  - conference paper or proceedings
+  - book or book chapter authored
+  iv:
+  - invitation to review a manuscript
+  - reviewer or referee for a journal or conference
+  - judge on a panel or competition
+  - editorial board member
+  v:
+  - original contribution of major significance
+  - citations and impact of the work
+  - work adopted or used by others
+  - patent or licensed technology
+  viii:
+  - leading or critical role in an organization
+  - founder, director or head of a team
+  - letter describing the applicant's role and its importance
+instructions: Keep drug names, doses, trial identifiers and outcome numbers exactly as written. Do not give medical
+  or legal opinions.

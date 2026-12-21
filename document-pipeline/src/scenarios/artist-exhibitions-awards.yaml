@@ -1,0 +1,34 @@
+id: artist-exhibitions-awards
+version: 1
+description: Visual artist or designer relying on exhibitions, awards and press
+criteria:
+- vii
+- i
+- iii
+- x
+profile_keywords:
+- artist
+- exhibition
+- gallery
+- design
+- painting
+- museum
+- curator
+- art
+search_queries:
+  vii:
+  - exhibition or showcase of the applicant's work
+  - gallery or festival display
+  i:
+  - award or prize received
+  - honor or medal for excellence
+  - selection criteria and number of winners
+  iii:
+  - article about the applicant in the press
+  - media coverage or interview featuring the applicant
+  - magazine or newspaper story about the work
+  x:
+  - 'commercial success: box office, sales or streaming figures'
+  - revenue or ticket sales from performances
+instructions: List each exhibition with venue, city and dates. Distinguish solo from group shows only where the
+  sources say so.

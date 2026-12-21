@@ -1,0 +1,36 @@
+id: athlete-awards-media
+version: 1
+description: Athlete or coach relying on titles, rankings, media and team roles
+criteria:
+- i
+- iii
+- viii
+- ii
+profile_keywords:
+- athlete
+- championship
+- olympic
+- coach
+- tournament
+- ranking
+- medal
+- league
+search_queries:
+  i:
+  - award or prize received
+  - honor or medal for excellence
+  - selection criteria and number of winners
+  iii:
+  - article about the applicant in the press
+  - media coverage or interview featuring the applicant
+  - magazine or newspaper story about the work
+  viii:
+  - leading or critical role in an organization
+  - founder, director or head of a team
+  - letter describing the applicant's role and its importance
+  ii:
+  - membership requiring outstanding achievement
+  - elected fellow of a society
+  - membership criteria judged by experts
+instructions: Give each title or ranking with the event, year and level (national, international) as the sources
+  state.

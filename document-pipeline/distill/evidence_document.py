@@ -158,7 +158,7 @@ def build(results, beneficiary):
         others += [article_as_document(r["rec"], r["file_name"]) for r in articles]
     for r in results:
         if r["kind"] == "unread":
-            not_used.append(({"title": r["file_name"], "file_name": r["file_name"]}, "could not be read"))
+            not_used.append(({"title": r["file_name"], "file_name": r["file_name"]}, r.get("note") or "could not be read"))
         elif r["kind"] == "evidence":
             rec, item = r["rec"], {**r["rec"], "file_name": r["file_name"]}
             if rec["criterion"] == "supporting":

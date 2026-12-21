@@ -1,0 +1,36 @@
+id: engineer-patents-contributions
+version: 1
+description: Engineer or inventor relying on patents, adopted technology and a critical role
+criteria:
+- v
+- viii
+- vi
+- ix
+profile_keywords:
+- engineer
+- patent
+- invention
+- inventor
+- product
+- technology
+- software
+- architecture
+search_queries:
+  v:
+  - original contribution of major significance
+  - citations and impact of the work
+  - work adopted or used by others
+  - patent or licensed technology
+  viii:
+  - leading or critical role in an organization
+  - founder, director or head of a team
+  - letter describing the applicant's role and its importance
+  vi:
+  - published article in a peer-reviewed journal
+  - conference paper or proceedings
+  - book or book chapter authored
+  ix:
+  - salary or compensation compared with others in the field
+  - pay statement, offer letter or tax document
+instructions: For each patent give number, title and status as written. Describe adoption only with the users, products
+  or figures the sources name.
