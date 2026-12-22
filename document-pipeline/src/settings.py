@@ -90,6 +90,14 @@ ASK_MIN_SCORE = float(_env("ASK_MIN_SCORE", "0"))
 # -> prompt assembler. Switch with the Lambda environment variable; no deploy needed to go back.
 ASK_CONTEXT = _env("ASK_CONTEXT", "v1")
 ASK_EVIDENCE_BUDGET = int(_env("ASK_EVIDENCE_BUDGET", "10000"))   # tokens of evidence in one prompt
+# The v2 linear pipeline (context_manager.py): retrieve N per search -> RRF merge -> re-rank -> fuse -> prune -> select.
+# alpha and tau are set by eval/calibrate.py and recorded here with the version they were set for.
+ASK_PIPELINE_VERSION = "linear-1"
+ASK_CANDIDATES = int(_env("ASK_CANDIDATES", "30"))           # N: chunks fetched per search
+RERANK_MODEL = _env("RERANK_MODEL", "")                      # "" = off (rank by cosine); amazon.rerank-v1:0 or cohere.rerank-v3-5:0
+RERANK_REGION = _env("RERANK_REGION", "us-west-2")           # Bedrock Rerank is not offered in us-east-2
+RERANK_ALPHA = float(_env("RERANK_ALPHA", "0.8"))            # final = alpha * rerank + (1 - alpha) * cosine
+ASK_TAU = float(_env("ASK_TAU", "0"))                        # tau: drop chunks whose final score is below this (v2 only)
 
 
 def relative_key(key, prefix):
