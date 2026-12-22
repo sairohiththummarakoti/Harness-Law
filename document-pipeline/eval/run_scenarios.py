@@ -84,6 +84,8 @@ def live(args):
                 ctx = out.get("context", {})
                 print(f"[v2] scenario {ctx.get('scenario')}  criteria {ctx.get('criteria')}  "
                       f"searches {ctx.get('searches')}  dropped {ctx.get('dropped')}  parts {ctx.get('parts', '-')}")
+                print(f"[v2] pipeline {ctx.get('pipeline')}  reranker {ctx.get('reranker')}  alpha {ctx.get('alpha')}  "
+                      f"tau {ctx.get('tau')}  stages {ctx.get('stages')}")
             print(f"[{mode}] answer: {out['answer'][:700]}")
         if q.get("reference"):
             print(f"\n[reference] {q['reference']}")

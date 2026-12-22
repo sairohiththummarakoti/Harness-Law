@@ -136,6 +136,18 @@ def citations(result):
     return out
 
 
+_RERANKER = []
+
+
+def _reranker():
+    """The Bedrock re-ranker, built once per Lambda container; None when RERANK_MODEL is empty (cosine only)."""
+    if not _RERANKER:
+        import context_manager
+        _RERANKER.append(context_manager.bedrock_reranker(settings.RERANK_MODEL, settings.RERANK_REGION)
+                         if settings.RERANK_MODEL else None)
+    return _RERANKER[0]
+
+
 def ask_v2(req):
     """Scenario router -> context manager -> prompt assembler -> the same answer model."""
     import context_manager
@@ -146,8 +158,11 @@ def ask_v2(req):
     criteria = scenario_router.criteria_in(req["question"])
     ctx = context_manager.gather(req["question"], scenario, criteria, k=req["k"], user_ids=req["user_ids"],
                                  case=req["case"], doc_id=req["file_id"], index=settings.EVIDENCE_INDEX,
-                                 min_score=settings.ASK_MIN_SCORE, budget_tokens=settings.ASK_EVIDENCE_BUDGET)
-    context = {"scenario": scenario.ref, "scenario_reason": why, **ctx.summary()}
+                                 min_score=settings.ASK_TAU, budget_tokens=settings.ASK_EVIDENCE_BUDGET,
+                                 reranker=_reranker(), alpha=settings.RERANK_ALPHA,
+                                 candidates_per_search=settings.ASK_CANDIDATES)
+    context = {"scenario": scenario.ref, "scenario_reason": why, "pipeline": settings.ASK_PIPELINE_VERSION,
+               "alpha": settings.RERANK_ALPHA, "tau": settings.ASK_TAU, **ctx.summary()}
     if not ctx.hits:
         return {"ok": True, "found": False, "answer": NOT_FOUND, "citations": [], "usage": {},
                 "model": settings.LLM_MODEL_ID, "context": context}
@@ -199,9 +214,9 @@ def handler(event, context):
         return {"ok": False, "error": "internal", "message": "The evidence search is temporarily unavailable."}
     ctx = out.get("context") or {}
     log.info("ask actor=%s role=%s scope=%s case=%s k=%d found=%s sources=%d cited=%d ms=%d "
-             "context=%s scenario=%s parts=%s prompt=%s dropped=%s",
+             "context=%s scenario=%s parts=%s prompt=%s reranker=%s stages=%s dropped=%s",
              req["actor_id"][:12], req["role"], scope, req["case"] or "-", req["k"], out["found"],
              len(out["citations"]), sum(c["cited"] for c in out["citations"]), (time.time() - started) * 1000,
              settings.ASK_CONTEXT, ctx.get("scenario", "-"), ctx.get("parts", "-"), ctx.get("prompt_hash", "-"),
-             json.dumps(ctx.get("dropped", {}), sort_keys=True))
+             ctx.get("reranker", "-"), json.dumps(ctx.get("stages", [])), json.dumps(ctx.get("dropped", {}), sort_keys=True))
     return out

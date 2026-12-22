@@ -153,6 +153,29 @@ def test_v2_answer_uses_clean_context_and_reports_it(v2):
     assert "Applicant type:" in system and "battery.pdf" not in user
 
 
+def test_v2_with_reranker_switched_on(v2, monkeypatch):
+    made = []
+
+    def fake_bedrock_reranker(model, region):
+        made.append((model, region))
+
+        def score(q, texts):
+            return [0.9] * len(texts)
+        score.name = model
+        return score
+    monkeypatch.setattr(cm, "bedrock_reranker", fake_bedrock_reranker)
+    monkeypatch.setattr(settings, "RERANK_MODEL", "amazon.rerank-v1:0")
+    monkeypatch.setattr(settings, "ASK_TAU", 0.5)
+    monkeypatch.setattr(ask_api, "_RERANKER", [])
+    cm._rerank_down_until = 0.0
+    out = ask_api.handler({"question": "Which journals has the researcher reviewed for?",
+                           "scope": {"user_ids": [ALICE]}, "actor": {"id": ALICE, "role": "applicant"}}, None)
+    c = out["context"]
+    assert made == [("amazon.rerank-v1:0", "us-west-2")] and c["reranker"] == "amazon.rerank-v1:0"
+    assert c["pipeline"] == "linear-1" and c["alpha"] == 0.8 and c["tau"] == 0.5
+    assert out["citations"][0]["score"] == round(0.8 * 0.9 + 0.2 * 0.81, 4)          # final, not cosine
+
+
 def test_v2_validates_scenario_and_criteria(v2):
     bad = ask_api.handler({"question": "q", "scope": {"user_ids": [ALICE]}, "case_criteria": ["xi"]}, None)
     assert bad["error"] == "bad_request"
@@ -178,7 +201,7 @@ def test_whole_file_copies_are_used_once():
     a3 = "Chapter eight describes dataset engineering, data synthesis and data verification for finetuning."
 
     def fake_search(q, **kw):
-        assert kw["k"] == 12                                    # k=6 x FETCH_FACTOR
+        assert kw["k"] == 30                                    # N = CANDIDATES_PER_SEARCH
         return [dict(hit("A::1", a1, 0.9, "book.pdf"), file_id="A"), dict(hit("B::1", a1 + " ", 0.89, "book (1).pdf"), file_id="B"),
                 dict(hit("A::2", a2, 0.8, "book.pdf"), file_id="A"), dict(hit("B::2", a2, 0.79, "book (1).pdf"), file_id="B"),
                 dict(hit("B::3", a3, 0.78, "book (1).pdf"), file_id="B")]
@@ -268,3 +291,99 @@ def test_a_changed_harness_prompt_is_flagged(monkeypatch):
     monkeypatch.setattr(ed, "CLASSIFY_PROMPT", ed.CLASSIFY_PROMPT + " Be brief.")
     p = pa.harness_prompt("classify", "x")
     assert not p.trained and p.ref != "harness_classify#c0a01f57"
+
+
+# ---------- linear pipeline: one test per stage formula ----------
+
+def test_rrf_formula_and_merge_keeps_best_cosine():
+    assert cm.rrf([1]) == 1 / 61 and abs(cm.rrf([1, 3]) - (1 / 61 + 1 / 63)) < 1e-12
+    a = hit("a::1", REVIEW, 0.70, "a.pdf")
+    b = hit("b::1", AWARD, 0.90, "b.pdf")
+    merged = cm.merge_rrf([("question", [b, a]), ("iv", [dict(a, score=0.75)])])
+    assert [c["chunk_id"] for c in merged] == ["a::1", "b::1"]       # found twice beats found once
+    assert merged[0]["cos"] == 0.75 and merged[0]["ranks"] == [2, 1] and merged[0]["matched"] == ["question", "iv"]
+    many = [("question", [hit(f"x::{i}", REVIEW + str(i), 0.5) for i in range(150)])]
+    assert len(cm.merge_rrf(many)) == cm.MAX_RERANK == 100
+
+
+def test_fuse_formula():
+    c = [{"r": 0.9, "cos": 0.5}, {"r": 0.2, "cos": 0.95}]
+    cm.fuse(c, alpha=0.8)
+    assert abs(c[0]["final"] - (0.8 * 0.9 + 0.2 * 0.5)) < 1e-12 and c[0]["score"] == c[0]["final"]
+    assert abs(c[1]["final"] - (0.8 * 0.2 + 0.2 * 0.95)) < 1e-12
+
+
+def test_rerank_falls_back_to_cosine_when_off_or_failing():
+    cm._rerank_down_until = 0.0
+    cands = [{"text": "x", "cos": 0.7}]
+    assert cm.rerank("q", cands, None) == "fallback: off" and cands[0]["r"] == 0.7
+
+    def broken(q, texts):
+        raise TimeoutError("slow")
+    cands = [{"text": "x", "cos": 0.6}]
+    assert cm.rerank("q", cands, broken) == "fallback: TimeoutError" and cands[0]["r"] == 0.6
+
+    def working(q, texts):
+        return [0.99] * len(texts)
+    working.name = "amazon.rerank-v1:0"
+    assert cm.rerank("q", cands, working) == "fallback: re-ranker unavailable"     # skipped for 10 minutes
+    cm._rerank_down_until = 0.0
+    assert cm.rerank("q", cands, working) == "amazon.rerank-v1:0" and cands[0]["r"] == 0.99
+
+
+def test_reranker_reorders_and_tau_prunes_on_final_score():
+    cm._rerank_down_until = 0.0
+    weak_match_but_right = "The applicant reviewed 14 manuscripts for the journal Soft Robotics Letters in 2022."
+    strong_match_but_off = "The applicant's salary as Vice President was USD 310,000 in 2024 according to payroll."
+
+    def fake_search(q, **kw):
+        return [hit("off::1", strong_match_but_off, 0.80, "pay.pdf"), hit("right::1", weak_match_but_right, 0.70, "rev.pdf")]
+
+    def reranker(q, texts):
+        return [0.95 if "manuscripts" in t else 0.05 for t in texts]
+    reranker.name = "test"
+    ctx = cm.gather("Which journals did she review for?", sr.library()["general"], [], k=6, user_ids=None,
+                    search=fake_search, reranker=reranker, alpha=0.8, min_score=0.5)
+    assert [h["chunk_id"] for h in ctx.hits] == ["right::1"]          # 0.8*0.95+0.2*0.70 = 0.90 kept
+    assert ctx.dropped == {"low_score": 1}                            # 0.8*0.05+0.2*0.80 = 0.20 < tau
+    assert ctx.reranker == "test" and [s for s, _ in ctx.stages] == ["retrieve", "merge", "rerank", "prune", "select"]
+
+
+def test_select_never_cuts_and_skips_what_does_not_fit():
+    ctx = cm.Context(hits=[])
+    big, small = "word " * 400, "word " * 20                         # ~501+30 and ~26+30 tokens
+    kept, used = cm.select(ctx, [{"text": big}, {"text": small}, {"text": small}], k=6, budget_tokens=200)
+    assert len(kept) == 2 and used <= 200 and ctx.dropped == {"over_budget": 1}
+
+
+def test_bedrock_reranker_request_shape(monkeypatch):
+    sent = {}
+
+    class FakeClient:
+        def rerank(self, **kw):
+            sent.update(kw)
+            return {"results": [{"index": 1, "relevanceScore": 0.9}, {"index": 0, "relevanceScore": 0.1}]}
+    import boto3
+
+    def fake_client(service, region_name=None, **kw):
+        sent["service"], sent["region"] = service, region_name
+        return FakeClient()
+    monkeypatch.setattr(boto3, "client", fake_client)
+    score = cm.bedrock_reranker("amazon.rerank-v1:0", "us-west-2")
+    assert score("q", ["a", "b"]) == [0.1, 0.9] and score.name == "amazon.rerank-v1:0"
+    cfg = sent["rerankingConfiguration"]["bedrockRerankingConfiguration"]
+    assert sent["service"] == "bedrock-agent-runtime" and sent["region"] == "us-west-2" and cfg["numberOfResults"] == 2
+    assert cfg["modelConfiguration"]["modelArn"] == "arn:aws:bedrock:us-west-2::foundation-model/amazon.rerank-v1:0"
+    assert sent["queries"] == [{"type": "TEXT", "textQuery": {"text": "q"}}]
+
+
+def test_calibration_finds_full_recall_with_perfect_scores():
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "eval"))
+    import calibrate
+    cases = calibrate.load_cases(os.path.join(os.path.dirname(__file__), "..", "eval", "scenarios", "sample_cases.jsonl"),
+                                 None)
+    for c in cases:
+        for x in c["chunks"]:
+            x["cos"], x["r"] = 0.6, (1.0 if x["label"] == "right" else 0.0)
+    best = calibrate.choose(calibrate.grid(cases, [0.8]), 0.95)
+    assert best["recall"] == 1.0 and best["junk"] == 0 and best["noise"] == 0 and best["tau"] >= 0.25

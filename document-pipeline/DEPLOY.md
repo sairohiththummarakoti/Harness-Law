@@ -291,6 +291,33 @@ aws lambda get-function-configuration --function-name rag-ask --region us-east-2
 python3 -c "import json;d=json.load(open('/tmp/env.json')) or {};d['ASK_CONTEXT']='v2';print(json.dumps({'Variables':d}))" > /tmp/env2.json
 aws lambda update-function-configuration --function-name rag-ask --region us-east-2 --environment file:///tmp/env2.json
 ```
+**The v2 linear pipeline** (`context_manager.gather`, one function per stage, always in this order):
+
+| Stage | Function | Rule |
+|---|---|---|
+| 1 retrieve | `retrieve()` | question + one search per criterion (max 3); top `ASK_CANDIDATES` (30) each, inside the caller's scope; cos = (1 + cosine) / 2 |
+| 2 merge | `merge_rrf()` | RRF(d) = sum 1 / (60 + rank); cos(d) = best cosine; keep the top 100 |
+| 3 re-rank | `rerank()` | Bedrock Rerank, one call; if off or failing, r = cos (and the re-ranker is skipped for 10 minutes) |
+| 4 fuse | `fuse()` | final = alpha * r + (1 - alpha) * cos, alpha = `RERANK_ALPHA` (0.8) |
+| 5 prune | `prune()` | a junk, b final < `ASK_TAU`, c whole-file copies, d near-duplicates (Jaccard >= 0.90) |
+| 6 select | `select()` | best final first; at most k (6) and `ASK_EVIDENCE_BUDGET` (10,000) tokens; never cuts a chunk |
+
+The re-ranker is off until `RERANK_MODEL` is set (then v2 ranks by cosine, as before). Bedrock Rerank is not
+offered in us-east-2, so it runs in `RERANK_REGION` (us-west-2): the question and the candidate chunk texts are sent
+to that region for scoring. Nothing is stored there. Turning it on needs approval for that, then:
+```bash
+aws iam put-role-policy --role-name rag-ask-role --policy-name rag-ask-rerank --policy-document file://infra/iam/rag-ask-rerank-policy.json
+aws bedrock-agent-runtime rerank --region us-west-2 --queries '[{"type":"TEXT","textQuery":{"text":"Which journals did she review for?"}}]' --sources '[{"type":"INLINE","inlineDocumentSource":{"type":"TEXT","textDocument":{"text":"Invitation to review a manuscript for Soft Robotics Letters."}}},{"type":"INLINE","inlineDocumentSource":{"type":"TEXT","textDocument":{"text":"Salary statement for 2024."}}}]' --reranking-configuration '{"type":"BEDROCK_RERANKING_MODEL","bedrockRerankingConfiguration":{"numberOfResults":2,"modelConfiguration":{"modelArn":"arn:aws:bedrock:us-west-2::foundation-model/amazon.rerank-v1:0"}}}'
+```
+Calibrate alpha and tau (fictional test set only; prints the values to set):
+```bash
+python eval/calibrate.py
+python eval/calibrate.py --live --rerank-model amazon.rerank-v1:0 --rerank-region us-west-2 --out calibration.json
+```
+Then set `RERANK_MODEL`, `RERANK_REGION`, `RERANK_ALPHA` and `ASK_TAU` on rag-ask with the same three
+environment commands as above. Without the re-ranker, keep `ASK_TAU=0`: tau is measured on the fused score.
+`ASK_MIN_SCORE` is the v1 floor and is not used by v2.
+
 Add a scenario: copy `src/scenarios/general.yaml`, set `id`, `criteria`, `profile_keywords`, `search_queries`
 and `instructions`, add a case to `eval/scenarios/sample_cases.jsonl`, run the scenario tests.
 

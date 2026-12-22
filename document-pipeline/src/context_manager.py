@@ -1,25 +1,39 @@
 """Context manager: decides which evidence chunks the model sees.
 
-Steps, in order:
-  1. search: the question itself, plus the scenario's search queries for each criterion the question
-     is about (max MAX_CRITERIA_SEARCHES), every search limited to the caller's scope as today;
-  2. merge the hits by chunk, keeping the best score;
-  3. quality filter: drop scrambled or empty text (broken PDF text layers);
-  4. score floor: drop weak matches;
-  5. duplicate removal: keep one copy of the same passage; when two files share several identical
-     passages (the same document uploaded twice), use only the better-matching file;
-  6. token budget: keep the best chunks that fit, never cutting a chunk.
-Returns the kept hits plus counts of what was dropped and why, for logs and evaluation.
+Ask your evidence runs one fixed, linear sequence (the agreed spec; change the spec before the code):
+
+  1. retrieve   Q = {q} + {q + scenario query(c) : c in K(q)}; top N per query from S3 Vectors, inside
+                the caller's scope; cos_i(d) = (1 + cos(E(qi), E(d))) / 2
+  2. merge      Reciprocal Rank Fusion: RRF(d) = sum_i 1 / (60 + rank_i(d)); cos(d) = max_i cos_i(d);
+                candidates = top 100 by RRF (one re-rank call holds up to 100 chunks)
+  3. rerank     r(d) = Reranker(q, text(d)) in 0..1, one call (Bedrock Rerank API);
+                if the re-ranker is off or cannot be reached: r(d) = cos(d)
+  4. fuse       final(d) = alpha * r(d) + (1 - alpha) * cos(d)
+  5. prune      in this order, each drop logged with its reason:
+                a junk (scrambled / not text / too short), b final(d) < tau,
+                c whole-file copies, d near-duplicate passages (Jaccard of 5-word sequences >= 0.90)
+  6. select     best final first; keep while |kept| < k and evidence tokens <= budget
+Then the prompt assembler builds the prompt (stage 7), the model answers (8) and citations are checked (9).
+
+The Harness job uses clean_folder() below: it does not rank, only drops junk and reads copies once.
 """
 import hashlib
+import logging
 import re
+import time
 from dataclasses import dataclass, field
 
 import rag_store
 
+log = logging.getLogger(__name__)
+
 MAX_CRITERIA_SEARCHES = 3      # criteria searched per question, on top of the question itself
 QUERIES_PER_CRITERION = 1      # scenario search queries used per criterion
-FETCH_FACTOR = 2               # hits fetched per search = k x this, so filtering still leaves k clean hits
+CANDIDATES_PER_SEARCH = 30     # N: hits fetched per search (stage 1)
+RRF_K = 60                     # Reciprocal Rank Fusion constant (stage 2), the standard value
+MAX_RERANK = 100               # candidates sent to the re-ranker: one Bedrock re-rank query holds 100 chunks
+RERANK_TEXT_CHARS = 4000       # text sent per chunk to the re-ranker (a chunk is at most ~1,000 tokens)
+ALPHA = 0.8                    # stage 4 weight of the re-ranker score
 COPY_MIN_PASSAGES = 2          # two files sharing this many identical passages are copies of one document
 SINGLE_CHAR_LIMIT = 0.40       # quality: max share of 1-character tokens
 MIN_LETTER_SHARE = 0.50        # quality: min share of letters among non-space characters
@@ -83,14 +97,22 @@ class Context:
     criteria: list = field(default_factory=list)
     dropped: dict = field(default_factory=dict)
     evidence_tokens: int = 0
+    candidates: int = 0
+    reranker: str = ""
+    stages: list = field(default_factory=list)          # [(stage, chunks after it)] in order
 
     def summary(self):
         return {"kept": len(self.hits), "searches": self.searches, "criteria": self.criteria,
+                "candidates": self.candidates, "reranker": self.reranker, "stages": self.stages,
                 "dropped": dict(self.dropped), "evidence_tokens": self.evidence_tokens}
 
 
 def _drop(ctx, reason):
     ctx.dropped[reason] = ctx.dropped.get(reason, 0) + 1
+
+
+def _key(h):
+    return h.get("chunk_id") or hashlib.sha256((h.get("text") or "").encode()).hexdigest()
 
 
 def queries_for(question, scenario, criteria):
@@ -102,52 +124,168 @@ def queries_for(question, scenario, criteria):
     return out
 
 
-def gather(question, scenario, criteria, *, k, user_ids, case=None, doc_id=None, index=None,
-           min_score=0.0, budget_tokens=10000, search=None):
-    """Kept hits (best first, at most k) and what was dropped. `search` is injectable for tests."""
-    search = search or rag_store.search
-    ctx = Context(hits=[], criteria=list(criteria))
-    merged = {}
-    for label, q in queries_for(question, scenario, criteria):
-        ctx.searches += 1
-        for h in search(q, k=k * FETCH_FACTOR, doc_id=doc_id, include_back_matter=True,
-                        user_ids=user_ids, case=case, index=index):
-            key = h.get("chunk_id") or hashlib.sha256((h.get("text") or "").encode()).hexdigest()
-            score = float(h.get("score") or 0)
-            if key not in merged or score > float(merged[key].get("score") or 0):
-                merged[key] = {**h, "matched": label}
-    ranked = sorted(merged.values(), key=lambda h: float(h.get("score") or 0), reverse=True)
+# ------------------------------------------------------------------ stage 1: retrieve
 
-    clean = []
-    for h in ranked:
-        ok, why = quality(h.get("text"))
+def retrieve(queries, search, *, n, scope):
+    """[(label, [hits best first])] - one ranked list per query, each limited to the caller's scope."""
+    return [(label, list(search(q, k=n, include_back_matter=True, **scope))) for label, q in queries]
+
+
+# ------------------------------------------------------------------ stage 2: merge (RRF)
+
+def rrf(ranks, k=RRF_K):
+    """Reciprocal Rank Fusion of the 1-based ranks one chunk got in each search."""
+    return sum(1.0 / (k + r) for r in ranks)
+
+
+def merge_rrf(lists, limit=MAX_RERANK):
+    """One candidate per chunk: rrf (fused rank), cos (best cosine score), matched (searches that found it).
+    Returns candidates sorted by rrf, best first, at most `limit`."""
+    merged = {}
+    for label, hits in lists:
+        for rank, h in enumerate(hits, 1):
+            c = merged.setdefault(_key(h), {**h, "ranks": [], "matched": [], "cos": 0.0})
+            c["ranks"].append(rank)
+            c["matched"].append(label)
+            c["cos"] = max(c["cos"], float(h.get("score") or 0))
+    out = list(merged.values())
+    for c in out:
+        c["rrf"] = rrf(c["ranks"])
+    out.sort(key=lambda c: (c["rrf"], c["cos"]), reverse=True)
+    return out[:limit]
+
+
+# ------------------------------------------------------------------ stage 3: rerank
+
+_rerank_down_until = 0.0        # after a failure, skip the re-ranker for 10 minutes instead of failing every call
+
+
+def bedrock_reranker(model_id, region):
+    """score(question, texts) -> [relevance 0..1 per text], with the Bedrock Rerank API (one query)."""
+    import boto3
+    from botocore.config import Config
+    client = boto3.client("bedrock-agent-runtime", region_name=region,
+                          config=Config(connect_timeout=3, read_timeout=10, retries={"max_attempts": 2}))
+    arn = f"arn:aws:bedrock:{region}::foundation-model/{model_id}"
+
+    def score(question, texts):
+        resp = client.rerank(
+            queries=[{"type": "TEXT", "textQuery": {"text": question}}],
+            sources=[{"type": "INLINE", "inlineDocumentSource": {"type": "TEXT", "textDocument": {"text": t}}}
+                     for t in texts],
+            rerankingConfiguration={"type": "BEDROCK_RERANKING_MODEL", "bedrockRerankingConfiguration": {
+                "numberOfResults": len(texts), "modelConfiguration": {"modelArn": arn}}})
+        scores = [0.0] * len(texts)
+        for r in resp.get("results", []):
+            scores[r["index"]] = float(r["relevanceScore"])
+        return scores
+    score.name = model_id
+    return score
+
+
+def rerank(question, candidates, reranker):
+    """Sets c["r"] on every candidate; r = cos when the re-ranker is off or fails.
+    Returns what scored them: the model id, or "fallback: <reason>"."""
+    global _rerank_down_until
+    if reranker is None:
+        how = "fallback: off"
+    elif time.time() < _rerank_down_until:
+        how, reranker = "fallback: re-ranker unavailable", None
+    else:
+        how = getattr(reranker, "name", "reranker")
+    if reranker is not None and candidates:
+        try:
+            texts = [(c.get("text") or "")[:RERANK_TEXT_CHARS] for c in candidates]
+            for c, r in zip(candidates, reranker(question, texts)):
+                c["r"] = float(r)
+            return how
+        except Exception as e:  # noqa: BLE001 - a question never fails because of the re-ranker
+            log.warning("re-ranker failed, using cosine scores: %s", type(e).__name__)
+            _rerank_down_until = time.time() + 600
+            how = f"fallback: {type(e).__name__}"
+    for c in candidates:
+        c["r"] = c["cos"]
+    return how
+
+
+# ------------------------------------------------------------------ stage 4: fuse
+
+def fuse(candidates, alpha=ALPHA):
+    """final = alpha * r + (1 - alpha) * cos, then best first."""
+    for c in candidates:
+        c["final"] = alpha * c["r"] + (1 - alpha) * c["cos"]
+        c["score"] = c["final"]                         # the score callers and citations see
+    candidates.sort(key=lambda c: c["final"], reverse=True)
+    return candidates
+
+
+# ------------------------------------------------------------------ stage 5: prune
+
+def prune(ctx, candidates, tau):
+    """Rules in order: a junk, b below tau, c whole-file copies, d near-duplicate passages."""
+    survivors = []
+    for c in candidates:                                # a + b
+        ok, why = quality(c.get("text"))
         if not ok:
             _drop(ctx, why)
-        elif float(h.get("score") or 0) < min_score:
+        elif c["final"] < tau:
             _drop(ctx, "low_score")
         else:
-            clean.append((h, _shingles(h.get("text"))))
-
-    copies = _copy_files(clean)
-    kept, kept_shingles, used = [], [], 0
-    for h, sh in clean:
-        if _file(h) in copies:
+            survivors.append((c, _shingles(c.get("text"))))
+    copies = _copy_files(survivors)                     # c
+    out, kept_shingles = [], []
+    for c, sh in survivors:
+        if _file(c) in copies:
             _drop(ctx, "duplicate_file")
-            continue
-        if any(_same(sh, other) for other in kept_shingles):
+        elif any(_same(sh, other) for other in kept_shingles):     # d
             _drop(ctx, "duplicate")
-            continue
+        else:
+            out.append(c)
+            kept_shingles.append(sh)
+    return out
+
+
+# ------------------------------------------------------------------ stage 6: select
+
+def select(ctx, candidates, k, budget_tokens):
+    """Best final first; keep while fewer than k and the evidence fits the budget. Never cuts a chunk."""
+    kept, used = [], 0
+    for c in candidates:
         if len(kept) >= k:
             _drop(ctx, "over_k")
             continue
-        cost = estimate_tokens(h.get("text")) + 30            # + the source header line
+        cost = estimate_tokens(c.get("text")) + 30      # + the source header line
         if used + cost > budget_tokens:
             _drop(ctx, "over_budget")
             continue
-        kept.append(h)
-        kept_shingles.append(sh)
+        kept.append(c)
         used += cost
-    ctx.hits, ctx.evidence_tokens = kept, used
+    return kept, used
+
+
+# ------------------------------------------------------------------ the sequence
+
+def gather(question, scenario, criteria, *, k, user_ids, case=None, doc_id=None, index=None,
+           min_score=0.0, budget_tokens=10000, search=None, reranker=None, alpha=ALPHA,
+           candidates_per_search=CANDIDATES_PER_SEARCH):
+    """Stages 1-6 in order. `search` and `reranker` are injectable; reranker=None ranks by cosine."""
+    search = search or rag_store.search
+    ctx = Context(hits=[], criteria=list(criteria))
+    queries = queries_for(question, scenario, criteria)
+    ctx.searches = len(queries)
+    lists = retrieve(queries, search, n=candidates_per_search,
+                     scope={"user_ids": user_ids, "case": case, "doc_id": doc_id, "index": index})
+    ctx.stages.append(("retrieve", sum(len(h) for _, h in lists)))
+    cands = merge_rrf(lists)
+    ctx.candidates = len(cands)
+    ctx.stages.append(("merge", len(cands)))
+    ctx.reranker = rerank(question, cands, reranker)
+    ctx.stages.append(("rerank", len(cands)))
+    fuse(cands, alpha)
+    pruned = prune(ctx, cands, min_score)
+    ctx.stages.append(("prune", len(pruned)))
+    ctx.hits, ctx.evidence_tokens = select(ctx, pruned, k, budget_tokens)
+    ctx.stages.append(("select", len(ctx.hits)))
     return ctx
 
 
