@@ -24,24 +24,38 @@ DOCX_KEY = PDF_KEY.replace("Unit1-Pem.pdf", "letter.docx")
 class FakeS3:
     def __init__(self):
         self.puts, self.tags, self.downloads = {}, [], []
+        self.current, self.put_tagging = {}, {}
+
+    def get_object(self, Bucket, Key, Range=None):
+        import io
+        head = b"ID3\x04" if Key.endswith(".mp3") else b"%PDF-1.4"
+        return {"Body": io.BytesIO(head)}
 
     def download_file(self, bucket, key, local):
         self.downloads.append(key)
         open(local, "wb").write(b"%PDF-1.4 fake")
 
-    def put_object(self, Bucket, Key, Body, ContentType):
+    def get_object_tagging(self, Bucket, Key):
+        return {"TagSet": [{"Key": k, "Value": v} for k, v in self.current.get(Key, {}).items()]}
+
+    def put_object(self, Bucket, Key, Body, ContentType, Tagging=None):
+        if Tagging:
+            self.put_tagging[Key] = Tagging
         self.puts[Key] = Body
 
     def put_object_tagging(self, Bucket, Key, Tagging):
         self.tags.append((Key, {t["Key"]: t["Value"] for t in Tagging["TagSet"]}))
+        self.current[Key] = self.tags[-1][1]
 
 
 @pytest.fixture
 def env(monkeypatch):
     fake = FakeS3()
     monkeypatch.setattr(worker, "s3", fake)
+    monkeypatch.setattr(worker, "_converters", {True: object(), False: object()})   # models count as loaded
+    monkeypatch.setattr(worker.settings, "OCR_ROUTING", False)   # classify.py is tested in test_classify.py
 
-    def fake_convert(local, ext):
+    def fake_convert(local, ext, ocr=None):
         d = DoclingDocument(name="x")
         d.add_heading("Recommendation letter", level=1)
         d.add_text(label=DocItemLabel.TEXT, text="Dr. Raman judged the 2025 Medical AI Challenge.")
@@ -52,7 +66,7 @@ def env(monkeypatch):
                                       "pages": [1], "labels": ["text"], "has_table": False, "overlap_tokens": 0, "token_count": 12}])
     indexed = {}
 
-    def fake_index(chunks, os_client=None, index=None):
+    def fake_index(chunks, os_client=None, index=None, timer=None):
         indexed["chunks"], indexed["index"] = chunks, index
         return len(chunks), 0
     monkeypatch.setattr(worker.indexer, "index_chunks", fake_index)
@@ -69,11 +83,12 @@ def test_parse_portal_upload_key():
     info = paths.parse_upload_key(PDF_KEY)
     assert info["user_id"] == USER and info["case"] == "test_eb1" and info["folder_id"] == FOLDER and info["file_id"] == UPLOAD_HASH
     assert info["file_name"] == "Unit1-Pem.pdf" and info["extension"] == "pdf"
-    assert paths.derived_key(info, "chunks.jsonl") == f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/chunks.jsonl"
+    assert paths.derived_key(info, "chunks.jsonl") == f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/chunks.jsonl"
 
 
 @pytest.mark.parametrize("key", [
-    f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/chunks.jsonl",   # our own output
+    f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/chunks.jsonl",   # our own output (old place)
+    f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/chunks.jsonl",   # our own output
     "users/healthcheck/upload-test-1796267994877.txt",              # portal healthcheck
     "cases/abc/whatever.pdf",                                       # other prefix
 ])
@@ -85,8 +100,9 @@ def test_pdf_upload_writes_derived_files_indexes_and_tags(env):
     fake, indexed = env
     out = worker.handler(sqs_event(PDF_KEY), None)
     assert out == {"batchItemFailures": []}
-    folder = f"users/{USER}/test_eb1/files/{FOLDER}/derived/upload-{UPLOAD_HASH}/"
-    assert set(fake.puts) == {folder + "document.txt", folder + "docling.json", folder + "chunks.jsonl"}
+    folder = f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/"
+    assert set(fake.puts) == {folder + "document.txt", folder + "docling.json", folder + "chunks.jsonl",
+                              folder + "timings.json"}
     assert b"Medical AI Challenge" in fake.puts[folder + "document.txt"]
     chunk = json.loads(fake.puts[folder + "chunks.jsonl"].splitlines()[0])
     assert chunk["user_id"] == USER and chunk["case"] == "test_eb1" and chunk["file_name"] == "Unit1-Pem.pdf"
@@ -94,6 +110,10 @@ def test_pdf_upload_writes_derived_files_indexes_and_tags(env):
     assert indexed["index"] == "evidence-chunks" and indexed["chunks"][0]["user_id"] == USER
     assert fake.tags[0] == (PDF_KEY, {"pipeline-status": "processing"})
     assert fake.tags[-1] == (PDF_KEY, {"pipeline-status": "indexed", "chunks": "1"})
+    timings = json.loads(fake.puts[folder + "timings.json"])
+    assert [s["step"] for s in timings["steps"]] == ["download", "docling_convert", "write_txt", "write_json",
+                                                     "chunk", "write_jsonl"]
+    assert all(s["end"] >= s["start"] for s in timings["steps"]) and timings["chunks"] == 1
 
 
 def test_docx_is_supported(env):
@@ -118,13 +138,21 @@ def test_unsupported_type_is_tagged_not_retried(env):
     assert fake.tags == [(key, {"pipeline-status": "unsupported", "pipeline-reason": "file type .mp3"})]
 
 
+def test_pdf_whose_name_lost_its_extension_is_still_converted(env):
+    fake, _ = env
+    key = PDF_KEY.replace("Unit1-Pem.pdf", "2022_Bhardwaj_BTH-Behavior-Based-Structured-Threat-Hunting-Framework-to-An_W4296")
+    assert worker.handler(sqs_event(key), None) == {"batchItemFailures": []}
+    assert fake.tags[-1][1]["pipeline-status"] == "indexed"
+    assert fake.downloads == [key]
+
+
 def test_conversion_error_is_tagged_and_retried(env, monkeypatch):
     fake, _ = env
     monkeypatch.setattr(worker, "convert", lambda *a: (_ for _ in ()).throw(ValueError("corrupt file")))
     out = worker.handler(sqs_event(PDF_KEY), None)
     assert out == {"batchItemFailures": [{"itemIdentifier": "m0"}]}
     assert fake.tags[-1][1]["pipeline-status"] == "failed" and "corrupt file" in fake.tags[-1][1]["pipeline-reason"]
-    assert any(k.endswith(f"derived/upload-{UPLOAD_HASH}/error.json") for k in fake.puts)
+    assert any(k.startswith("derived/") and k.endswith(f"upload-{UPLOAD_HASH}/error.json") for k in fake.puts)
 
 
 def test_search_is_limited_to_allowed_users(monkeypatch):
@@ -147,3 +175,45 @@ def test_two_files_in_one_folder_do_not_overwrite_each_other():
     ca = worker.chunk_records([{"text": "x"}], a, "bkt", PDF_KEY)[0]
     cb = worker.chunk_records([{"text": "x"}], b, "bkt", other)[0]
     assert ca["chunk_id"] != cb["chunk_id"] and ca["doc_id"] != cb["doc_id"]
+
+
+def test_purge_tag_is_kept_and_copied_to_derived_files(env):
+    fake, _ = env
+    fake.current[PDF_KEY] = {"harness-purge": "true"}
+    worker.handler(sqs_event(PDF_KEY), None)
+    assert fake.tags[-1][1] == {"harness-purge": "true", "pipeline-status": "indexed", "chunks": "1"}
+    assert fake.put_tagging and set(fake.put_tagging.values()) == {"harness-purge=true"}
+    assert len(fake.put_tagging) == 4     # document.txt, docling.json, chunks.jsonl, timings.json
+
+
+@pytest.mark.parametrize("pdf_type", ["native", "scanned", "hybrid"])
+def test_pdfs_are_classified_then_converted(env, monkeypatch, pdf_type):
+    import classify
+    fake, _ = env
+    monkeypatch.setattr(worker.settings, "OCR_ROUTING", True)
+    monkeypatch.setattr(classify, "classify_pdf", lambda path: {"pdf_type": pdf_type, "text_pages": 1,
+                                                                "scanned_pages": 0, "empty_pages": 0,
+                                                                "scanned_page_numbers": []})
+    seen = {}
+
+    def fake_convert_pdf(bucket, key, local, info, pdf_class, timer):
+        seen["type"] = pdf_class["pdf_type"]
+        return _doc()
+    monkeypatch.setattr(worker, "convert_pdf", fake_convert_pdf)
+    worker.handler(sqs_event(PDF_KEY), None)
+    assert seen["type"] == pdf_type
+    folder = f"derived/users/{USER}/test_eb1/files/{FOLDER}/upload-{UPLOAD_HASH}/"
+    steps = json.loads(fake.puts[folder + "timings.json"])["steps"]
+    assert steps[1]["step"] == "classify" and steps[1]["pdf_type"] == pdf_type
+
+
+def _doc():
+    d = DoclingDocument(name="x")
+    d.add_text(label=DocItemLabel.TEXT, text="Dr. Raman judged the 2025 Medical AI Challenge.")
+    return d
+
+
+def test_sniff_extension():
+    assert paths.sniff_extension(b"%PDF-1.7") == "pdf"
+    assert paths.sniff_extension(b"\x89PNG\r\n") == "png"
+    assert paths.sniff_extension(b"PK\x03\x04") is None      # docx/xlsx/pptx: not guessed

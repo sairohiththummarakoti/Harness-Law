@@ -147,6 +147,10 @@ def search(question, k=5, doc_id=None, include_back_matter=False, os_client=None
     """Top-k chunks for a question, optionally limited to user(s), a case or one document."""
     if user_ids is not None and not list(user_ids):
         return []                      # a user with no allowed clients sees nothing
+    if settings.VECTOR_STORE == "s3vectors":
+        import vector_s3
+        return vector_s3.query(embed(question), k, doc_id, include_back_matter, user_ids, case,
+                               back_matter=BACK_MATTER)
     knn = {"vector": embed(question), "k": k}
     flt = search_filter(doc_id, include_back_matter, user_ids, case)
     if flt:

@@ -27,6 +27,28 @@ FAILED_PREFIX = ROOT_PREFIX + "failed/"
 # Docling conversion
 DOCLING_ARTIFACTS = _env("DOCLING_ARTIFACTS", "/opt/models")
 LOW_MEMORY = _env("DOCLING_LOW_MEMORY", "true").lower() == "true"
+# OCR on PDF pages (images always get OCR).
+#   OCR_ROUTING=true (default): PyMuPDF classifies each PDF (classify.py): native -> OCR off,
+#                               scanned / hybrid -> OCR on
+#   OCR_ROUTING=false:          every PDF uses DOCLING_OCR (true/false), e.g. for timing tests
+OCR_ROUTING = _env("OCR_ROUTING", "true").lower() == "true"
+DOCLING_OCR = _env("DOCLING_OCR", "true").lower() == "true"
+SCANNED_MIN_CHARS = int(_env("SCANNED_MIN_CHARS", "50"))            # fewer text characters -> not a text page
+SCANNED_MIN_IMAGE_COVER = float(_env("SCANNED_MIN_IMAGE_COVER", "0.5"))  # image share of the page -> scanned
+# Hybrid PDFs: "textract" = Textract reads the scanned pages, Docling (OCR off) the text pages;
+# "docling" = Docling with OCR on for the whole PDF. Textract errors fall back to "docling".
+HYBRID_ROUTE = _env("HYBRID_ROUTE", "textract")
+TEXTRACT_DPI = int(_env("TEXTRACT_DPI", "200"))          # scanned page rendered at this resolution
+TEXTRACT_PARALLEL = int(_env("TEXTRACT_PARALLEL", "4"))  # pages sent to Textract at the same time
+# Parallel conversion (parallel_convert.py): Docling page ranges on copies of the worker at the same time
+FANOUT = _env("FANOUT", "true").lower() == "true"
+FANOUT_PAGES = int(_env("FANOUT_PAGES", "5"))           # pages per part
+FANOUT_MAX_PARTS = int(_env("FANOUT_MAX_PARTS", "4"))   # Lambdas converting one PDF at once (= warm pool)
+FANOUT_PAGES_OCR = int(_env("FANOUT_PAGES_OCR", "1"))   # pages per part when Docling OCRs them (about 9 s a page)
+# Fully scanned PDFs: "docling" = Docling with OCR (design default), "textract" = Textract for every page
+SCANNED_ROUTE = _env("SCANNED_ROUTE", "docling")
+FANOUT_HEDGE_S = float(_env("FANOUT_HEDGE_S", "10"))    # wait this long for slow copies, then convert here
+WARM_OCR = _env("WARM_OCR", "true").lower() == "true"   # warm-up also loads the OCR models
 PAGE_WINDOW = int(_env("PAGE_WINDOW", "5"))  # pages converted at a time; 0 = whole document
 RECOVERY_RATIO = float(_env("RECOVERY_RATIO", "0.6"))
 
@@ -45,7 +67,11 @@ EMBED_WORKERS = int(_env("EMBED_WORKERS", "8"))  # parallel Bedrock calls per fi
 
 # Portal evidence (harnesslaw-prod-evidence): SQS -> evidence-worker
 EVIDENCE_INDEX = _env("EVIDENCE_INDEX", "evidence-chunks")
-MAX_FILE_MB = float(_env("MAX_FILE_MB", "50"))
+# Vector store for search: "opensearch" (live) or "s3vectors" (trial, see vector_s3.py)
+VECTOR_STORE = _env("VECTOR_STORE", "s3vectors")  # OpenSearch retired Dec 2026; "opensearch" only for old data
+S3V_BUCKET = _env("S3V_BUCKET", "harnesslaw-evidence-vectors")
+S3V_INDEX = _env("S3V_INDEX", "evidence-chunks")
+MAX_FILE_MB = float(_env("MAX_FILE_MB", "100"))   # portal direct uploads allow 100 MB
 
 # RAG answers: an LLM on Amazon Bedrock (Converse API) writes the answer from retrieved chunks
 LLM_MODEL_ID = _env("LLM_MODEL_ID", "qwen.qwen3-235b-a22b-2507-v1:0")

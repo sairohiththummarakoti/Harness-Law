@@ -14,6 +14,9 @@ async function hmac(key: Uint8Array, message: string): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.sign('HMAC', imported, buffer(encoder.encode(message))));
 }
 
+/** SigV4 sorts by byte value: "X-Amz-..." comes before "response-..." (localeCompare ignores case). */
+const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 function validateBucketAndKey(config: S3Config, key: string) {
   if (!config.bucket || !config.region || !config.accessKeyId || !config.secretAccessKey || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(config.bucket)) {
     throw new Error('Private S3 storage is not configured.');
@@ -24,7 +27,7 @@ function validateBucketAndKey(config: S3Config, key: string) {
 }
 
 function resolveEndpoint(config: S3Config): URL {
-  const url = new URL(config.endpoint || `https://${config.bucket}.s3.${config.region}.amazonaws.com`);
+  const url = new URL(config.endpoint || (config.accelerate ? `https://${config.bucket}.s3-accelerate.amazonaws.com` : `https://${config.bucket}.s3.${config.region}.amazonaws.com`));
   if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.search || url.pathname !== '/') {
     throw new Error('The S3 endpoint must be a clean HTTPS origin.');
   }
@@ -78,7 +81,7 @@ async function signPresignedUrl(
   const headerEntries: [string, string][] = [
     ['host', endpoint.host] as [string, string],
     ...Object.entries(opts.signedHeaders ?? {}).map(([k, v]): [string, string] => [k.toLowerCase(), v.trim().replace(/\s+/g, ' ')]),
-  ].sort(([a], [b]) => a.localeCompare(b));
+  ].sort(([a], [b]) => byCodePoint(a, b));
   const signedHeadersList = headerEntries.map(([k]) => k).join(';');
   const canonicalHeaders = headerEntries.map(([k, v]) => `${k}:${v}\n`).join('');
 
@@ -90,7 +93,7 @@ async function signPresignedUrl(
     ['X-Amz-SignedHeaders', signedHeadersList] as [string, string],
     ...(config.sessionToken ? [['X-Amz-Security-Token', config.sessionToken] as [string, string]] : []),
     ...Object.entries(opts.extraQuery ?? {}).map(([k, v]): [string, string] => [k, v]),
-  ].sort(([a], [b]) => a.localeCompare(b));
+  ].sort(([a], [b]) => byCodePoint(a, b));
 
   const canonicalQuery = queryParams.map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`).join('&');
   const canonicalRequest = [opts.method, path, canonicalQuery, canonicalHeaders, signedHeadersList, 'UNSIGNED-PAYLOAD'].join('\n');
@@ -123,14 +126,15 @@ export async function presignS3PutUrl(
 
 export async function presignS3GetUrl(
   config: S3Config,
-  params: { key: string; versionId?: string; filename?: string; expiresInSeconds?: number; nowMs?: number }
+  params: { key: string; versionId?: string; filename?: string; expiresInSeconds?: number; nowMs?: number; inline?: boolean }
 ): Promise<{ url: string; expiresInSeconds: number }> {
   const expiresInSeconds = Math.max(60, Math.min(900, Math.floor(params.expiresInSeconds ?? 300)));
   const extraQuery: Record<string, string> = {};
   if (params.versionId) extraQuery.versionId = params.versionId;
   if (params.filename) {
     const safe = params.filename.replace(/["\\\r\n]/g, '_').slice(0, 180) || 'document';
-    extraQuery['response-content-disposition'] = `attachment; filename="${safe}"`;
+    extraQuery['response-content-disposition'] = `${params.inline ? 'inline' : 'attachment'}; filename="${safe}"`;
+    if (params.inline) extraQuery['response-content-type'] = 'application/pdf';
   }
   const url = await signPresignedUrl(config, {
     method: 'GET',
@@ -140,4 +144,28 @@ export async function presignS3GetUrl(
     extraQuery,
   });
   return { url, expiresInSeconds };
+}
+
+/** Browser PUT straight to S3 for an evidence original. Everything the portal's own writer sets is signed, so
+ * S3 refuses the upload unless the browser sends exactly these headers: create-only (If-None-Match), the
+ * SHA-256 the portal reserved (x-amz-meta-sha256, read back on every open) and S3's own checksum of the bytes. */
+export async function presignEvidencePutUrl(
+  config: S3Config,
+  params: { key: string; sha256Hex: string; expiresInSeconds?: number; nowMs?: number }
+): Promise<{ url: string; headers: Record<string, string>; expiresInSeconds: number }> {
+  if (!/^[a-f0-9]{64}$/.test(params.sha256Hex)) throw new Error('Invalid SHA-256.');
+  const expiresInSeconds = Math.max(60, Math.min(900, Math.floor(params.expiresInSeconds ?? 900)));
+  const checksum = btoa(String.fromCharCode(...params.sha256Hex.match(/../g)!.map(h => parseInt(h, 16))));
+  const headers = { 'Content-Type': 'application/octet-stream', 'If-None-Match': '*', 'x-amz-meta-sha256': params.sha256Hex, 'x-amz-checksum-sha256': checksum };
+  const url = await signPresignedUrl(config, {
+    method: 'PUT', key: params.key, expiresInSeconds, nowMs: params.nowMs,
+    signedHeaders: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])),
+  });
+  return { url, headers, expiresInSeconds };
+}
+
+/** Server-side HEAD of an object: size, version and the x-amz-meta-sha256 it was stored with. */
+export async function presignS3HeadUrl(config: S3Config, params: { key: string; nowMs?: number }): Promise<{ url: string; headers: Record<string, string> }> {
+  const url = await signPresignedUrl(config, { method: 'HEAD', key: params.key, expiresInSeconds: 60, nowMs: params.nowMs });
+  return { url, headers: {} };
 }

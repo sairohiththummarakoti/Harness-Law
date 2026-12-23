@@ -8,6 +8,7 @@ same document that are no longer present (e.g. after re-processing) are deleted.
 import json
 import logging
 import urllib.parse
+from contextlib import nullcontext
 
 import boto3
 from opensearchpy import helpers
@@ -39,25 +40,51 @@ def build_actions(chunks, vectors, stale_ids, index):
     return actions
 
 
-def index_chunks(chunks, os_client=None, index=None):
-    """Embeds and indexes one document's chunks. Returns (indexed, deleted)."""
-    index = index or settings.OPENSEARCH_INDEX
-    os_client = os_client or rag_store.client()
+def index_chunks(chunks, os_client=None, index=None, timer=None):
+    """Embeds and indexes one document's chunks. Returns (indexed, deleted).
+
+    timer: optional worker.StepTimer; records the "embed" and "index" steps.
+    """
+    def step(name, **facts):
+        return timer.step(name, **facts) if timer else nullcontext({})
+
     chunks = [c for c in chunks if (c.get("text") or "").strip()]
     if not chunks:
         return 0, 0
+    if settings.VECTOR_STORE == "s3vectors":
+        return _index_s3vectors(chunks, step)
+
+    index = index or settings.OPENSEARCH_INDEX
+    os_client = os_client or rag_store.client()
     rag_store.ensure_index(os_client, index)
 
     doc_id = chunks[0]["doc_id"]
     new_ids = {c["chunk_id"] for c in chunks}
     stale = rag_store.existing_chunk_ids(doc_id, os_client, index) - new_ids
 
-    vectors = rag_store.embed_many([c["text"] for c in chunks])
-    actions = build_actions(chunks, vectors, stale, index)
-    ok, errors = helpers.bulk(os_client, actions, raise_on_error=False)
+    with step("embed", chunks=len(chunks), model=settings.EMBED_MODEL_ID):
+        vectors = rag_store.embed_many([c["text"] for c in chunks])
+    with step("index", chunks=len(chunks), stale=len(stale), index=index, store="opensearch"):
+        actions = build_actions(chunks, vectors, stale, index)
+        ok, errors = helpers.bulk(os_client, actions, raise_on_error=False)
     if errors:
         raise RuntimeError(f"{len(errors)} bulk errors for {doc_id}: {errors[:3]}")
     return len(chunks), len(stale)
+
+
+def _index_s3vectors(chunks, step):
+    """S3 Vectors: write the chunks (key = chunk_id) and delete keys a re-processed document no longer has."""
+    import vector_s3
+
+    doc_id = chunks[0]["doc_id"]
+    with step("embed", chunks=len(chunks), model=settings.EMBED_MODEL_ID):
+        vectors = rag_store.embed_many([c["text"] for c in chunks])
+    with step("index", chunks=len(chunks), index=settings.S3V_INDEX, store="s3vectors"):
+        vector_s3.put_chunks(chunks, vectors)
+        # chunk IDs are <doc_id>::0000.. : remove any higher numbers left from an earlier, longer version
+        stale = [f"{doc_id}::{i:04d}" for i in range(len(chunks), len(chunks) + 500)]
+        vector_s3.delete_keys(stale)
+    return len(chunks), 0
 
 
 def handler(event, context):

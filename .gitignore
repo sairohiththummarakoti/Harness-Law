@@ -54,3 +54,7 @@ HarnessLAW AI Platform Research Blueprint.pdf
 /document-pipeline/build/
 __pycache__/
 .pytest_cache/
+
+# RAG evaluation outputs
+/document-pipeline/eval/reports/
+document-pipeline/distill/out*/

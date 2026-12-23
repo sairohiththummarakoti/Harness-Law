@@ -52,6 +52,15 @@ jobs:
           cache: pip
           cache-dependency-path: document-pipeline/requirements-dev.txt
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install portal dependencies for offline context transport tests
+        working-directory: .
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Install test dependencies
         run: pip install -r requirements-dev.txt
 

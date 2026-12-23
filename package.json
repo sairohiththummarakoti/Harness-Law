@@ -15,7 +15,8 @@
     "db:migrate:local": "node scripts/migrate-d1.mjs --local",
     "db:migrate:check": "node scripts/migrate-d1.mjs --check",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:context-shadow": "node scripts/check-context-shadow.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

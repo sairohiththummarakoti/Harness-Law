@@ -1,7 +1,10 @@
 # For running tests/ locally and in CI (no ML models needed)
+-r requirements-context.txt
 docling-core[chunking-openai]==2.108.0
 huggingface-hub
 pdfplumber
+pymupdf==2.2
+fpdf2
 pytest
 boto3
 opensearch-py>=2.4

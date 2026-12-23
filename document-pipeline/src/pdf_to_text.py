@@ -24,9 +24,9 @@ log.setLevel(logging.INFO)
 s3 = boto3.client("s3")
 
 
-def build_pipeline_options():
+def build_pipeline_options(do_ocr=None):
     opts = PdfPipelineOptions(artifacts_path=settings.DOCLING_ARTIFACTS)
-    opts.do_ocr = True              # scanned pages
+    opts.do_ocr = settings.DOCLING_OCR if do_ocr is None else do_ocr   # scanned pages
     opts.do_table_structure = True  # tables as rows and columns
     if settings.LOW_MEMORY:
         # Fewer pages in flight at once: slower, but a smaller memory peak.

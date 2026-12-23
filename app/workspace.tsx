@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowLeft, Bell, BookOpen, Bot, Check, CheckCheck, CheckCircle2, ChevronRight, Clock3, ExternalLink, FileCheck2, FileText, Fingerprint, FolderOpen, History, LayoutDashboard, ListChecks, Loader2, LockKeyhole, Menu, MessageSquare, MessageSquareText, PanelLeftClose, PanelLeftOpen, RefreshCw, Send, Settings2, ShieldCheck, Upload, UserRound, UsersRound, X, AlertCircle, Trash2, Undo2, UnlockKeyhole, Scale, Quote, PencilLine } from "lucide-react";
-import { CRITERIA, applyAction, createEmptyCase, createSampleCase, criterionReady, currentResult, getBlockers, runBlockers, type CaseState, type Claim, type Evidence, type Action } from "@/lib/model";
+import { CRITERIA, applyAction, createEmptyCase, createSampleCase, criterionReady, currentResult, getBlockers, runBlockers, type CaseState, type Claim, type Evidence, type EvidenceFolder, type Action } from "@/lib/model";
 import { getOnboardingNextStep } from "@/lib/onboarding";
 import { normalizeWorkspacePage, workspaceHref, criterionParent, evidenceFilterFromSearch } from "@/lib/workspace-navigation";
 import { getWorkspaceProgress } from "@/lib/workspace-progress";
@@ -17,11 +17,12 @@ import { WorkspaceAccountMenu } from "@/components/workspace-account-menu";
 import AccountPanel from "./account/account-panel";
 import { EB1AGuide, CriterionSymbol, criterionDisplayName } from "@/components/eb1a-guide";
 import { UscisGuidanceUpdates } from "@/components/uscis-guidance-updates";
-import { EvidenceDrive } from "@/components/evidence-drive";
+import { EvidenceDrive, type PendingUpload } from "@/components/evidence-drive";
 import { EvidenceAsk } from "@/components/evidence-ask";
 import { GrammarlyDraftEditor } from "@/components/grammarly-draft-editor";
+import { HarnessDocuments } from "@/components/harness-documents";
 import { AnalyticsTracker } from "@/components/analytics-tracker";
-import { EvidenceRequestError, uploadEvidenceFile, readEvidenceFile, deleteEvidenceItem, renameEvidenceItem } from "@/lib/evidence-client";
+import { DirectUploadUnavailable, EvidenceRequestError, uploadEvidenceFile, uploadEvidenceFileDirect, readEvidenceFile, deleteEvidenceItem, renameEvidenceItem } from "@/lib/evidence-client";
 import DriveConnect, { type ConnectedEvidenceLocation } from "./drive-connect";
 import { requiredIntakeError } from "@/lib/intake";
 import { folderTrail } from "@/lib/evidence-folders";
@@ -36,6 +37,7 @@ const NAV = [
   { id: "profile", label: "Your profile", icon: UserRound },
   { id: "evidence", label: "Evidence library", icon: FolderOpen },
   { id: "ask", label: "Ask your evidence", icon: MessageSquareText },
+  { id: "harness", label: "Harness document", icon: FileText },
   { id: "criteria", label: "EB-1A Guide", icon: ListChecks },
   { id: "draft", label: "Case draft", icon: PencilLine },
   { id: "review", label: "Review & download", icon: ShieldCheck },
@@ -121,6 +123,8 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   const deviceLocationRef = useRef<{ name: string; folderId: string; caseId: string; accountId: string; directory: boolean; selection: File[]; pending: File[] } | null>(null);
   const deletingRef = useRef(false);
   const [uploadProgress, setUploadProgress] = useState("");
+  const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);   // shown in the list before they are saved
+  const uploadBatch = useRef(0);
   const [uploadNotice, setUploadNotice] = useState("");
   const failedDirectory = useRef(false);
   const failedStripDirectoryRoot = useRef(false);
@@ -180,6 +184,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   }
 
   const notify = useCallback((message: string) => setToast(message), []);
+  const [harnessRequests, setHarnessRequests] = useState(0);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(""), 5500); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
   useEffect(() => {
@@ -352,6 +357,21 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     return next.documents.find(document => document.objectId === result.document.objectId) ?? result.document;
   }
 
+  /** Direct browser -> S3 upload (up to 100 MB). Results can arrive in any order: the server attaches each file
+   * on top of the latest case revision, so the highest revision seen holds every file saved so far. */
+  async function retainFileDirect(file: File, folderId: string | null, onProgress: (fraction: number) => void): Promise<void> {
+    if (!user || stateRef.current.mode !== "personal" || !loaded.current) throw new Error("Open your signed-in personal case to upload files.");
+    const caseId = stateRef.current.id;
+    const result = await uploadEvidenceFileDirect(file, user.userId, caseId, folderId, onProgress);
+    if (stateRef.current.id !== caseId || stateRef.current.mode !== "personal") throw new Error("The case changed. Your upload stays with its original case.");
+    if (result.revision <= serverRevision.current && stateRef.current.documents.some(document => document.objectId === result.document.objectId)) return;
+    const next = dirty.current || result.revision <= serverRevision.current
+      ? { ...applyAction(stateRef.current, { type: "complete_upload", caseId, document: result.document, replacementSourceId: null }), revision: Math.max(result.revision, serverRevision.current) }
+      : result.state;
+    serverRevision.current = Math.max(result.revision, serverRevision.current); stateRef.current = next; setState(next);
+    if (!dirty.current) setSaveStatus("saved");
+  }
+
   async function uploadFiles(files: File[], replacementSourceId: string | null = null, folderId: string | null = null, directory = false, strict = false, stripDirectoryRoot = false) {
     if (!files.length) { if (strict) throw new Error("Choose at least one file."); return; }
     if (finishingSetupRef.current || uploadInFlight.current) { if (strict) throw new Error("Wait for the current evidence update to finish."); notify("Wait for the current evidence update to finish."); return; }
@@ -366,21 +386,51 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
       if (saving.current) throw new Error("Wait for your current changes to finish saving, then choose the folder or files again.");
       const plan = planEvidenceUpload(files, stateRef.current.folders ?? [], folderId, stateRef.current.documents.length - (replacementSourceId ? 1 : 0), directory, undefined, stripDirectoryRoot);
       if (plan.skipped.length) setUploadNotice(`Skipped ${plan.skipped.length}: ${plan.skipped.slice(0, 5).join("; ")}${plan.skipped.length > 5 ? "; plus additional unsupported files" : ""}.`);
-      if (!plan.entries.length || strict && plan.skipped.length) throw new Error(plan.skipped.length ? `Some selected files cannot be uploaded: ${plan.skipped.slice(0, 3).join("; ")}. Choose supported files up to 20 MB each.` : "No supported files were selected.");
+      if (!plan.entries.length || strict && plan.skipped.length) throw new Error(plan.skipped.length ? `Some selected files cannot be uploaded: ${plan.skipped.slice(0, 3).join("; ")}. Choose supported files up to 100 MB each (20 MB for text files).` : "No supported files were selected.");
       if (plan.folders.length) {
         let next = stateRef.current;
         for (const folder of plan.folders) next = applyAction(next, { type: "folder_create", folder });
         stateRef.current = next; setState(next); dirty.current = true; changeVersion.current++;
       }
       if (dirty.current) { await persist(); if (dirty.current) throw new Error("Your folder structure could not be saved. Resolve the save message, then retry."); }
-      for (const [index, entry] of plan.entries.entries()) {
+      const batch = `${++uploadBatch.current}`;
+      if (!replacementSourceId) setPendingUploads(plan.entries.map((entry, index) => ({ key: `${batch}:${index}`, name: entry.file.name, folderId: entry.folderId ?? null, bytes: entry.file.size, status: "queued" })));
+      let direct = !replacementSourceId;            // new files: straight to S3, 10 at once
+      if (direct) {
+        const queue = [...plan.entries.entries()], failures: { index: number; error: unknown }[] = [];
+        const worker = async () => {
+          for (let next = queue.shift(); next && direct; next = queue.shift()) {
+            const [index, entry] = next, key = `${batch}:${index}`;
+            setPendingUploads(items => items.map(item => item.key === key ? { ...item, status: "uploading", progress: 0 } : item));
+            try {
+              await retainFileDirect(entry.file, entry.folderId ?? null, fraction => setPendingUploads(items => items.map(item => item.key === key ? { ...item, progress: fraction } : item)));
+              completed++; setUploadProgress(`Saved ${completed} of ${plan.entries.length}`);
+              setPendingUploads(items => items.filter(item => item.key !== key));
+            } catch (error) {
+              if (error instanceof DirectUploadUnavailable) { direct = false; queue.unshift(next); return; }
+              failures.push({ index, error });
+              setPendingUploads(items => items.filter(item => item.key !== key));
+            }
+          }
+        };
+        setUploadProgress(`Uploading ${plan.entries.length} ${plan.entries.length === 1 ? "file" : "files"}…`);
+        await Promise.all(Array.from({ length: Math.min(10, plan.entries.length) }, worker));   // 10 files at once
+        if (failures.length) {
+          failedFiles.current.push(...failures.map(item => plan.entries[item.index].file));
+          setUploadError(`${failures.length} ${failures.length === 1 ? "file was" : "files were"} not saved: ${evidenceFailure(failures[0].error)}`);
+          if (strict) throw failures[0].error;
+        }
+        if (!direct) plan.entries.splice(0, plan.entries.length, ...queue.map(([, entry]) => entry));   // portal without direct uploads
+      }
+      if (!direct) for (const [index, entry] of plan.entries.entries()) {
         setUploadProgress(`Uploading ${index + 1} of ${plan.entries.length}: ${entry.file.name}`);
-        try { await retainFile(entry.file, entry.folderId, replacementSourceId); completed++; }
+        setPendingUploads(items => items.map(item => item.name === entry.file.name && item.status === "queued" ? { ...item, status: "uploading" } : item));
+        try { await retainFile(entry.file, entry.folderId, replacementSourceId); completed++; setPendingUploads(items => items.filter(item => !(item.name === entry.file.name && item.status === "uploading"))); }
         catch (error) { failedFiles.current.push(...plan.entries.slice(index).map(item => item.file)); setUploadError(evidenceFailure(error)); if (strict) throw error; break; }
       }
       if (completed) notify(`${completed} ${completed === 1 ? "file saved" : "files saved"} to Evidence${directory ? " with their folder structure" : ""}.`);
     } catch (error) { if (!failedFiles.current.length) failedFiles.current = files; setUploadError(evidenceFailure(error)); if (strict) throw new Error(`${completed ? `${completed} files saved. ` : ""}${evidenceFailure(error)} Your selected files are kept for retry.`); }
-    finally { uploadInFlight.current = false; setUploading(false); setUploadProgress(""); if (fileInput.current) fileInput.current.value = ""; if (folderInput.current) folderInput.current.value = ""; }
+    finally { uploadInFlight.current = false; setUploading(false); setUploadProgress(""); setPendingUploads([]); if (fileInput.current) fileInput.current.value = ""; if (folderInput.current) folderInput.current.value = ""; }
   }
   function retryUpload() {
     if (failedUploadContext.current !== `${user?.userId}:${stateRef.current.id}` || stateRef.current.mode !== "personal") {
@@ -464,6 +514,23 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
     await runEvidenceMutation(base => renameEvidenceItem(document.objectId!, name, user.userId, base));
     notify("File name updated. Source links are preserved.");
   }
+  async function createHarnessDocument(folder: EvidenceFolder) {
+    if (!user || stateRef.current.mode === "sample") return;
+    const folders = stateRef.current.folders ?? [];
+    // the folder and every folder inside it (a folder upload keeps its sub-folders)
+    const folderIds = folders.filter(item => folderTrail(folders, item.id).some(parent => parent.id === folder.id)).map(item => item.id).slice(0, 50);
+    // No questions: the applicant is the workspace's own profile (may be empty; the document adapts).
+    const name = (stateRef.current.profile.fullName || "").trim();
+    try {
+      const response = await fetch("/api/evidence/harness-documents", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Harness-Account": user.userId }, body: JSON.stringify({ caseId: stateRef.current.id, folderId: folder.id, folderIds, folderName: folder.name, beneficiary: name }) });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error || "The Harness document could not be requested.");
+      setHarnessRequests(count => count + 1);
+      notify("Harness is sorting this folder's evidence by EB-1A criterion. The document appears under Harness document shortly.");
+      navigate("harness");
+    } catch (failure) { notify(failure instanceof Error ? failure.message : "The Harness document could not be requested."); }
+  }
+
   async function renameFolder(folderId: string, name: string) {
     const folder = stateRef.current.folders?.find(item => item.id === folderId);
     if (!folder?.connectionId || !user) { dispatch({ type: "folder_rename", folderId, name }); return; }
@@ -788,7 +855,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
   function evidenceScreen() {
     return <>
 
-      <EvidenceDrive setup={evidenceSetup} sources={user && !isSample ? <DriveConnect compact={state.documents.length > 0 || !!state.folders?.length} userId={user.userId} returnTo={evidenceSetup ? evidenceSetupEdit ? "/evidence-setup?edit=1" : "/evidence-setup" : "/workspace?view=evidence"} disabled={controlsDisabled || !state.consent} openConnectionId={openConnectionId} onCloseConnection={() => setOpenConnectionId(null)} onNotify={notify} onCaseMutation={runEvidenceMutation} onDeviceUpload={addDeviceLocation} beforeConnect={beforeEvidenceMutation} onConnectedLocationsChange={setConnectedLocations} /> : undefined} onOpenConnection={setOpenConnectionId} onRename={renameEvidence} onRenameFolder={renameFolder} onReplace={document => requestUpload(document.id, document.folderId ?? null)} state={state} initialFilter={evidenceFilter} navigationKey={evidenceNavigationKey} disabled={!caseLoaded || uploading || deleting || finishingSetup || saveStatus === "conflict" || saveStatus === "error"} uploading={uploading} uploadError={uploadError} onUpload={(files, folderId) => void uploadFiles(files, null, folderId)} onRequestUpload={(folderId, kind) => requestUpload(null, folderId, kind)} onDelete={deleteEvidence} onOpen={document => setModal({ kind: "evidence", sourceId: document.id })} onDownload={document => void downloadEvidence(document)} onAction={dispatch} />
+      <EvidenceDrive setup={evidenceSetup} sources={user && !isSample ? <DriveConnect compact={state.documents.length > 0 || !!state.folders?.length} userId={user.userId} returnTo={evidenceSetup ? evidenceSetupEdit ? "/evidence-setup?edit=1" : "/evidence-setup" : "/workspace?view=evidence"} disabled={controlsDisabled || !state.consent} openConnectionId={openConnectionId} onCloseConnection={() => setOpenConnectionId(null)} onNotify={notify} onCaseMutation={runEvidenceMutation} onDeviceUpload={addDeviceLocation} beforeConnect={beforeEvidenceMutation} onConnectedLocationsChange={setConnectedLocations} /> : undefined} onOpenConnection={setOpenConnectionId} onRename={renameEvidence} onRenameFolder={renameFolder} onReplace={document => requestUpload(document.id, document.folderId ?? null)} onHarnessDocument={user && !isSample ? folder => void createHarnessDocument(folder) : undefined} pendingUploads={pendingUploads} state={state} initialFilter={evidenceFilter} navigationKey={evidenceNavigationKey} disabled={!caseLoaded || uploading || deleting || finishingSetup || saveStatus === "conflict" || saveStatus === "error"} uploading={uploading} uploadError={uploadError} onUpload={(files, folderId) => void uploadFiles(files, null, folderId)} onRequestUpload={(folderId, kind) => requestUpload(null, folderId, kind)} onDelete={deleteEvidence} onOpen={document => setModal({ kind: "evidence", sourceId: document.id })} onDownload={document => void downloadEvidence(document)} onAction={dispatch} />
       {uploadProgress && <p className="field-help" role="status">{uploadProgress}</p>}
       {uploadNotice && <p className="field-help" role="status">{uploadNotice}</p>}
       {uploadError && failedFiles.current.length > 0 && <button className="button secondary small" disabled={uploading || deleting || saveStatus === "conflict"} onClick={retryUpload}>Retry upload</button>}
@@ -923,7 +990,7 @@ export default function Workspace({ user, forceSample = false, canAccessAdmin = 
       </div>
     </aside>
     <div className="app-body"><header className="topbar"><div className="breadcrumbs"><button className="icon-button mobile-only" aria-label={mobileOpen ? "Close navigation" : "Open navigation"} aria-controls="workspace-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen(!mobileOpen)}><Menu size={21} /></button>{page !== "dashboard" && <><button className="link-button" onClick={() => navigate("dashboard")}>Overview</button><ChevronRight size={13} /></>}{criterionId && <><button className="link-button" onClick={() => navigate("criteria")}>EB-1A Guide</button><ChevronRight size={13} /></>}<strong>{pageTitle}</strong></div><div className="topbar-actions">{page === "account" ? <span className="save-state"><ShieldCheck size={15} />Account settings</span> : <span className={`save-state ${saveStatus}`} role="status" aria-live="polite">{saveStatus === "saving" || saveStatus === "loading" ? <Loader2 className="spin" size={14} /> : saveStatus === "saved" ? <CheckCheck size={15} /> : saveStatus === "error" || saveStatus === "conflict" ? <AlertCircle size={14} /> : <span className="dot" />}{saveStatus === "sample" ? "Sample · changes temporary" : saveStatus === "saving" ? "Saving…" : saveStatus === "saved" ? "All changes saved" : saveStatus === "loading" ? "Loading your case…" : saveStatus === "conflict" ? "Save conflict" : "Save failed"}</span>}</div></header>
-      <main className="workspace" id="main-content" tabIndex={-1}>{evidenceSetup && <><header className="evidence-setup-header"><a href={user ? "/workspace" : "/"} aria-label={user ? "Harness Law workspace" : "Harness Law home"}><BrandLogo /></a><span className="setup-progress-label"><CheckCircle2 size={17} /> Intake saved</span><form action="/api/auth/logout" method="post" target="_top"><button className="link-button" type="submit">Sign out</button></form></header><section className="evidence-setup-intro"><div><span className="eyebrow">YOUR WORKSPACE IS READY</span><h1>Add your evidence.</h1><p>Upload files or connect a cloud folder. You can also add evidence later from your workspace.</p></div><div className="evidence-setup-actions"><button className="button primary" disabled={controlsDisabled || finishingSetup} onClick={() => void finishEvidenceSetup(hasSetupEvidence ? "continue" : "skip")}>{finishingSetup ? "Saving…" : hasSetupEvidence ? "Continue to overview" : "Add evidence later"}</button></div></section></>}{!evidenceSetup && page !== "account" && !isSample && setupFocus && <section className="notice info" aria-label="Your preparation focus"><ListChecks size={20} /><div><strong>Your focus: {setupFocus.title}</strong><p>{setupFocus.description}</p><button className="link-button" onClick={() => navigate(setupFocus.page)}>{setupFocus.action}<ChevronRight size={14} /></button></div></section>}{page !== "account" && (saveStatus === "error" || saveStatus === "conflict") && <div className="notice warning" role="alert"><AlertCircle size={20} /><div><strong>{saveStatus === "conflict" ? "Your local edits are preserved" : "Your changes need attention"}</strong><p>{saveMessage}</p><div className="inline-actions">{saveStatus === "error" && <button className="button secondary small" onClick={() => loaded.current ? void persist() : window.location.reload()}>Retry {caseLoaded ? "save" : "load"}</button>}<button className="link-button" onClick={downloadLocal}>Download local copy</button>{saveStatus === "conflict" && remoteConflict && <><button className="link-button" onClick={() => { if (!window.confirm("Replace the other saved version with the changes in this window? Download a local copy first if you need both versions.")) return; serverRevision.current = remoteConflict.revision; dirty.current = true; changeVersion.current++; setRemoteConflict(null); setSaveStatus("saving"); setSaveMessage(""); void persist(); }}>Keep my local version</button><button className="link-button" onClick={() => { if (!window.confirm("Discard the changes in this window and use the saved version? Download a local copy first to preserve them.")) return; stateRef.current = remoteConflict.state; setState(remoteConflict.state); serverRevision.current = remoteConflict.revision; dirty.current = false; setRemoteConflict(null); setSaveStatus("saved"); }}>Use saved version</button></>}{saveMessage.includes("session") && <a className="link-button" target="_blank" rel="noreferrer" href="/signin">Sign in again<ExternalLink size={13} /></a>}</div></div></div>}{page === "account" ? <AccountPanel user={user} onNavigate={navigate} isSample={isSample} /> : page === "dashboard" ? dashboard() : page === "profile" ? profileScreen() : page === "criteria" ? criteriaScreen() : page === "evidence" ? evidenceScreen() : page === "ask" ? <EvidenceAsk userId={user?.userId ?? ""} isSample={isSample} canSearchAll={canAccessAdmin} folders={(state.folders ?? []).map(folder => ({ id: folder.id, name: folder.name }))} documents={state.documents} onOpenDocument={id => setModal({ kind: "evidence", sourceId: id })} /> : criterionId ? criterionScreen() : page === "composition" ? compositionScreen() : page === "draft" ? draftScreen() : page === "review" ? reviewScreen() : page === "messages" ? messagesScreen() : page === "assistant" ? assistantScreen() : page === "notifications" ? notificationsScreen() : page === "help" ? <WorkspaceHelp onNavigate={navigate} /> : settingsScreen()}<footer className="workspace-footer"><span>Thoughtfully prepared. Always your story.</span><span><BrandLogo className="footer-brand" /><small>·</small>{isSample ? "Fictional sample workspace" : "Private applicant workspace"}</span></footer></main>
+      <main className="workspace" id="main-content" tabIndex={-1}>{evidenceSetup && <><header className="evidence-setup-header"><a href={user ? "/workspace" : "/"} aria-label={user ? "Harness Law workspace" : "Harness Law home"}><BrandLogo /></a><span className="setup-progress-label"><CheckCircle2 size={17} /> Intake saved</span><form action="/api/auth/logout" method="post" target="_top"><button className="link-button" type="submit">Sign out</button></form></header><section className="evidence-setup-intro"><div><span className="eyebrow">YOUR WORKSPACE IS READY</span><h1>Add your evidence.</h1><p>Upload files or connect a cloud folder. You can also add evidence later from your workspace.</p></div><div className="evidence-setup-actions"><button className="button primary" disabled={controlsDisabled || finishingSetup} onClick={() => void finishEvidenceSetup(hasSetupEvidence ? "continue" : "skip")}>{finishingSetup ? "Saving…" : hasSetupEvidence ? "Continue to overview" : "Add evidence later"}</button></div></section></>}{!evidenceSetup && page !== "account" && !isSample && setupFocus && <section className="notice info" aria-label="Your preparation focus"><ListChecks size={20} /><div><strong>Your focus: {setupFocus.title}</strong><p>{setupFocus.description}</p><button className="link-button" onClick={() => navigate(setupFocus.page)}>{setupFocus.action}<ChevronRight size={14} /></button></div></section>}{page !== "account" && (saveStatus === "error" || saveStatus === "conflict") && <div className="notice warning" role="alert"><AlertCircle size={20} /><div><strong>{saveStatus === "conflict" ? "Your local edits are preserved" : "Your changes need attention"}</strong><p>{saveMessage}</p><div className="inline-actions">{saveStatus === "error" && <button className="button secondary small" onClick={() => loaded.current ? void persist() : window.location.reload()}>Retry {caseLoaded ? "save" : "load"}</button>}<button className="link-button" onClick={downloadLocal}>Download local copy</button>{saveStatus === "conflict" && remoteConflict && <><button className="link-button" onClick={() => { if (!window.confirm("Replace the other saved version with the changes in this window? Download a local copy first if you need both versions.")) return; serverRevision.current = remoteConflict.revision; dirty.current = true; changeVersion.current++; setRemoteConflict(null); setSaveStatus("saving"); setSaveMessage(""); void persist(); }}>Keep my local version</button><button className="link-button" onClick={() => { if (!window.confirm("Discard the changes in this window and use the saved version? Download a local copy first to preserve them.")) return; stateRef.current = remoteConflict.state; setState(remoteConflict.state); serverRevision.current = remoteConflict.revision; dirty.current = false; setRemoteConflict(null); setSaveStatus("saved"); }}>Use saved version</button></>}{saveMessage.includes("session") && <a className="link-button" target="_blank" rel="noreferrer" href="/signin">Sign in again<ExternalLink size={13} /></a>}</div></div></div>}{page === "account" ? <AccountPanel user={user} onNavigate={navigate} isSample={isSample} /> : page === "dashboard" ? dashboard() : page === "profile" ? profileScreen() : page === "criteria" ? criteriaScreen() : page === "evidence" ? evidenceScreen() : page === "ask" ? <EvidenceAsk userId={user?.userId ?? ""} isSample={isSample} canSearchAll={canAccessAdmin} folders={(state.folders ?? []).map(folder => ({ id: folder.id, name: folder.name }))} documents={state.documents} onOpenDocument={id => setModal({ kind: "evidence", sourceId: id })} /> : page === "harness" ? <HarnessDocuments userId={user?.userId ?? ""} isSample={isSample} pending={harnessRequests} /> : criterionId ? criterionScreen() : page === "composition" ? compositionScreen() : page === "draft" ? draftScreen() : page === "review" ? reviewScreen() : page === "messages" ? messagesScreen() : page === "assistant" ? assistantScreen() : page === "notifications" ? notificationsScreen() : page === "help" ? <WorkspaceHelp onNavigate={navigate} /> : settingsScreen()}<footer className="workspace-footer"><span>Thoughtfully prepared. Always your story.</span><span><BrandLogo className="footer-brand" /><small>·</small>{isSample ? "Fictional sample workspace" : "Private applicant workspace"}</span></footer></main>
     </div>
     <input ref={node => { folderInput.current = node; node?.setAttribute("webkitdirectory", ""); }} className="sr-only" type="file" multiple aria-label="Upload evidence folder" onChange={event => void uploadFiles(Array.from(event.target.files || []), null, uploadFolderId.current, true)} />
     <input ref={fileInput} className="sr-only" type="file" multiple accept=".pdf,.docx,.jpg,.jpeg,.png,.txt,.md,.markdown,.csv,.json" aria-label="Upload evidence files" onChange={e => { const target = replacementId.current; replacementId.current = null; void uploadFiles(Array.from(e.target.files || []), target, uploadFolderId.current); }} />

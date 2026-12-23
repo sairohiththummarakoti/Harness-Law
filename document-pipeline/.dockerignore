@@ -1,0 +1,16 @@
+# Shared conversion image. The separate context ZIP has its own dependency closure.
+build/
+**/__pycache__/
+src/context_management/
+tests/test_context.py
+tests/test_inventory.py
+tests/test_artifacts.py
+tests/test_survey.py
+tests/test_selection.py
+tests/test_packing.py
+tests/test_coverage.py
+tests/test_caching.py
+tests/test_shadow.py
+tests/test_verification.py
+tests/context_benchmark.py
+tests/fixtures/context-*.json

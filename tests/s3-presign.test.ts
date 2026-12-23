@@ -51,3 +51,12 @@ test('generates bounded SigV4 presigned PUT and GET URLs', async () => {
   assert.equal(getUrl.searchParams.get('versionId'), 'v123');
   assert.equal(getUrl.searchParams.get('response-content-disposition'), 'attachment; filename="award.pdf"');
 });
+
+test('presigned GET with a file name matches botocore (SigV4 sorts by byte, not locale)', async () => {
+  const { presignS3GetUrl: presign } = await import('../lib/storage/s3-presign.ts');
+  const { url } = await presign(
+    { bucket: 'harnesslaw-prod-evidence', region: 'us-east-2', accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY' } as never,
+    { key: 'users/abc/harness-documents/a.pdf', filename: 'a.pdf', inline: true, expiresInSeconds: 600, nowMs: Date.UTC(2026, 11, 16, 9, 52, 35) });
+  // reference: botocore S3SigV4QueryAuth with the same inputs and time
+  assert.equal(new URL(url).searchParams.get('X-Amz-Signature'), '532b81ac0715ec5ccae684ac8bae306579729572acd578043b8098a3661439a8');
+});

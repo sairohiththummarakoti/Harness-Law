@@ -1,0 +1,41 @@
+# Phase 04 · Versioned artifact reads and source survey
+
+## What the worker can prove
+
+`document-pipeline/src/worker.py` process currently downloads the original by key. handle_convert_pages also uses the key. The worker independently writes document.txt, docling.json and chunks.jsonl under `evidence_paths.derived_key`. Worker chunk_records records the upload key and file hash but omits the original S3 VersionId and content digest. Neither timings.json nor a successful index response identifies one immutable conversion generation. Mutable filenames, timestamps and scan flags cannot fill that gap.
+
+**Separate producer prerequisite.** To authorize real reads the producer must pin the original bucket, key and VersionId for every converter and parallel page read, check the original SHA-256 and publish a single immutable completion record for that input. Record each emitted output name, exact object VersionId, SHA-256 and length after the writes succeed. Include actual extraction disposition, known page count and OCR route when available. A partial run must be marked partial. The trusted catalog must bind this record to the current attachment and the [v2 inventory](inventory-v2.md) artifactRef/artifactDigest. No changes to ingestion were made. No current worker output is promoted into a receipt.
+
+`artifacts.Receipt` is a private adapter projection used in synthetic tests. Its digest is SHA-256 of the UTF-8 Pydantic model_dump_json bytes in declaration order, including nullable/default fields and the ordered output list. This specifies the local fixture contract. A production bridge must independently establish provenance before projecting a producer record. Signing or hashing an arbitrary set of latest objects after conversion would not establish it.
+
+## Protected reads
+
+`run_context_graph` accepts an injected ArtifactStore. Its resolver receives scope, snapshot and scoped source references. It must authenticate each call, resolve live portal ownership and consent, case revision, current logical attachment, nondeleted catalog row, storage pins and approved bucket, and compare the immutable evidence-set binding. The resolver supplies a SourcePin privately. No caller-supplied URL, bucket, filename or access assertion is accepted in graph input. The portal's storage locator prefix s3: must already have been removed when supplying the physical key.
+
+The adapter checks membership and current authorization, verifies owner, upload ID and physical path with `evidence_paths.parse_upload_key`, and derives output paths itself. The catalog and receipt must agree on the original, version, content hash and manifest pins. It resolves again before reads, before decoding and before returning data. It rechecks after a suspended iteration. S3Reader calls an injected get_object client with an explicit VersionId and checks returned version and length. FixtureReader uses local files addressed by the exact bucket/key/version tuple. Both require byte length and digest equality. The core imports no boto3, search, model, OCR or worker client.
+
+The local adapter accepts at most 32 MiB of declared outputs per source. This protective memory bound is separate from the portal upload limit. Missing lineage on an available entry yields UNVERIFIABLE. Drift yields STALE and cross-scope or unauthorized paths yield DENIED. Unresolved inventory states remain explicit. Missing, malformed, oversized or failed outputs cannot supply text. Connection and timeout failures receive one fresh, authorized retry. Other errors terminate the read. Adapters should translate provider-specific transient failures into TimeoutError or ConnectionError. No unrestricted latest-version fallback or alternate index path exists.
+
+## Canonical units and precision
+
+`Artifacts.list_inventory` returns the authorized manifest entries. `load_reference` returns one in-memory Document per original. `iter_units` yields its canonical units, `get_passage` uses a zero-based unit ordinal and `expand_parent` returns units with the same direct parent reference. None of these bodies goes into a checkpoint.
+
+| Serialized input | Canonical interpretation |
+|---|---|
+| docling.json | Follow body children in order. Each text block or table is a unit. Keep self and parent references, raw page_no, one-based page, coordinate origin, bbox and charspan where present. Preserve table header flags, cell coordinates and row/column offsets. No inferred passage page from headings. |
+| document.txt | UTF-8 Markdown is one file-level unit when no structured representation is pinned. It carries no fabricated page number. |
+| chunks.jsonl | Validate worker identity fields, both S3 source URIs, total_chunks and contiguous zero-based indices. Collapse identical ordinal replay and reject disagreements. Preserve raw pages, heading path and overlap_tokens. With no other pinned view each chunk is a unit. Overlapping prefixes have no page proof, so their combined unit gets no page attribution. |
+
+When multiple outputs are pinned, validate them all and use the first representation in the table for canonical units. A malformed preferred input cannot fall through to another view. Chunk views retain upstream context, including overlap. They do not add sources or independent corroboration. Body offsets are upstream item spans, not absolute PDF offsets. Recovery without provenance remains unlocated. Extraction is partial when marked or when expected or intermediate pages lack located units. File-only, uncertain and located describe available provenance. None guarantees complete page text or OCR accuracy. A document-level native, scanned, hybrid or unknown variant cannot establish a particular token's OCR confidence.
+
+## Graph behavior
+
+The existing v1 contract remains BOUND_ONLY. A validated nonempty v2 inventory enters dispatch. The invocation-local survey indexes references and measured sizes, without retaining document bodies. Sort by sourceRef, group up to four sources with a 256 KiB target, isolate large or unknown work, then send at most four partitions per wave. max_concurrency defaults to three and accepts one through four. Each Send carries snapshot_ref, zero-based wave and a digest of the group's scoped IDs. The sole worker write is an Annotated map keyed by snapshot, wave and partition digest. Values contain counts, fixed issue codes and a digest of source outcomes.
+
+The reducer sorts keys, coalesces exact replay and marks conflicting payloads INVARIANT_FAILURE. reconcile_wave verifies the exact cumulative key set and per-partition counts before advancing the cursor. It alone computes aggregate progress and survey digest. The default 50 waves cover the 200-source worst case. The finite recursion limit is six plus three steps per allowed wave. Exhaustion, missing results, partial conversion or unsuccessful reads yield INCOMPLETE. Pending input remains PENDING_INPUT even when other available items were inspected. Denial or stale pins stop progress. EMPTY_SCOPE bypasses dispatch. INSPECTED describes a successful survey only. It is never a verified plan or page-completeness assertion.
+
+A fresh invocation rebuilds its work index after authorization and resets the per-attempt result reducer. Within an attempt, replay cannot double-count. Durable mid-wave continuation would require reconstructing the index from a freshly authorized matching manifest before any pending Send is resumed. This phase supports guarded re-entry through the runner, without a direct checkpoint-resume endpoint.
+
+## Test evidence
+
+`tests/test_artifacts.py` uses actual Docling export_to_dict/export_to_markdown, chunker.chunk_document with the existing offline test tokenizer, worker.chunk_records and textract_pages.page_document with synthetic layout input. These test serialization and reading, not a live conversion. Original versions, completion receipts and the positive S3 lineage contract are simulated. `tests/test_inventory.py` retains the actual TypeScript transport check, now expecting incomplete inspection where the lineage resolver is absent. `tests/test_survey.py` exercises the compiled graph, order variation, bounded concurrency, replay, faults, revocation and all 50 waves. No retrieval backend is installed or invoked by the adapter.

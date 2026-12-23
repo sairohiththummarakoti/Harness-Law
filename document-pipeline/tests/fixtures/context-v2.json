@@ -1,0 +1,13 @@
+{
+  "message": "{\"schemaVersion\":\"context.v2\",\"runRef\":\"ref_11111111111111111111111111111111\"}",
+  "binding": {
+    "internal_ref": "ref_243921f0e84225c6519eef296f58dd79",
+    "scope_ref": "ref_028a28ce0ece36db6506d0549cadfb29",
+    "digest": "e7421b1a6b84ba401bf079ab8b8366e1ab3376fbf4ede27848b82fc417d2ec14"
+  },
+  "digest": "e7421b1a6b84ba401bf079ab8b8366e1ab3376fbf4ede27848b82fc417d2ec14",
+  "header": "{\"schemaVersion\":\"context.v2\",\"runRef\":\"ref_11111111111111111111111111111111\",\"correlationId\":\"ref_22222222222222222222222222222222\",\"caseId\":\"case-demo\",\"revision\":8,\"requestRevision\":1,\"criterion\":\"C04\",\"stage\":\"context\",\"folderId\":null,\"policy\":null,\"configDigest\":\"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"scopeRef\":\"ref_028a28ce0ece36db6506d0549cadfb29\",\"snapshotRef\":\"ref_971d6224f1462297743c3c9598898199\",\"manifestRef\":\"ref_a2952f9c7774cac783e1bda1e636cf79\",\"inventoryDigest\":\"33558b6a5f983c9eb24d9e66ee06df40ca09f8fe98479fe9e37087b0b444494a\",\"count\":2}",
+  "pages": [
+    "{\"manifestRef\":\"ref_a2952f9c7774cac783e1bda1e636cf79\",\"offset\":0,\"items\":[{\"sourceRef\":\"ref_87bad5deebb3e695c473dec06f5f10fb\",\"versionDigest\":\"531f624738a18ba91b547bafe18e43ba08935903062fa46d7b3f3937b18ec025\",\"kind\":\"original\",\"state\":\"available\",\"classification\":\"unclassified\",\"artifactRef\":\"ref_531f624738a18ba91b547bafe18e43ba\",\"artifactDigest\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},{\"sourceRef\":\"ref_b8b0ce2a77a5b8e3d5d74acf9da1ff0f\",\"versionDigest\":\"b6acfd0d12344b5cb672370044b77c9dd2c102e6510d3c0b4b610df5c4e1b831\",\"kind\":\"original\",\"state\":\"pending\",\"classification\":\"unclassified\",\"artifactRef\":null,\"artifactDigest\":null}]}"
+  ]
+}

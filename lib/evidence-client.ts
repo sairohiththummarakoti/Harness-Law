@@ -48,6 +48,49 @@ export async function uploadEvidenceFile(file: File, accountId: string, state: C
   return { document: data.document, state: data.state, revision: data.revision, replayed: response.status === 200 };
 }
 
+export class DirectUploadUnavailable extends Error {}
+
+async function sha256Hex(file: File): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function putWithProgress(url: string, headers: Record<string, string>, file: File, onProgress?: (fraction: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = event => { if (event.lengthComputable) onProgress?.(event.loaded / event.total); };
+    xhr.onload = () => xhr.status >= 200 && xhr.status < 300 || xhr.status === 412 ? resolve() : reject(new Error(`Storage refused the upload (${xhr.status}).`));
+    xhr.onerror = () => reject(new Error('The upload was interrupted. Retry the same file.'));
+    xhr.timeout = 30 * 60 * 1000;
+    xhr.ontimeout = () => reject(new Error('The upload took too long. Retry the same file.'));
+    xhr.send(file);
+  });
+}
+
+/** Browser -> S3 directly (up to 100 MB), then the portal verifies and attaches it (lib/evidence-direct-upload.ts).
+ * Throws DirectUploadUnavailable when the portal has no direct uploads, so the caller can use uploadEvidenceFile. */
+export async function uploadEvidenceFileDirect(file: File, accountId: string, caseId: string, folderId: string | null, onProgress?: (fraction: number) => void): Promise<{ document: Evidence; state: CaseState; revision: number }> {
+  const sha256 = await sha256Hex(file);
+  const fields = { caseId, uploadId: uploadIdentity(file, `${accountId}:${caseId}:${folderId ?? ''}:direct`), name: file.name, size: file.size, sha256, folderId };
+  const call = async (step: 'start' | 'complete') => {
+    const response = await fetch('/api/evidence/direct', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Harness-Account': accountId }, body: JSON.stringify({ step, ...fields }), signal: AbortSignal.timeout(90000) });
+    let data: { error?: string; code?: string; uploadUrl?: string; headers?: Record<string, string>; uploaded?: boolean; attached?: boolean; document?: Evidence; state?: CaseState; revision?: number } = {};
+    try { data = await response.json(); } catch { /* keep the HTTP status */ }
+    if (response.status === 503 && data.code === 'direct_unavailable') throw new DirectUploadUnavailable(data.error);
+    if (!response.ok) throw new EvidenceRequestError(data.error || (response.status === 401 ? 'Your session changed or expired. Sign in to the same account again.' : 'The file could not be saved. Retry the same file.'), response.status, data.state, data.revision);
+    return data;
+  };
+  const started = await call('start');
+  if (!started.uploaded && !started.attached && started.uploadUrl) await putWithProgress(started.uploadUrl, started.headers ?? {}, file, onProgress);
+  onProgress?.(1);
+  let done = await call('complete');
+  for (let attempt = 0; attempt < 3 && !done.document; attempt++) done = await call('complete');   // eventual HEAD after PUT
+  if (!done.document || !done.state || done.revision === undefined) throw new EvidenceRequestError('The file is stored, but could not be attached. Retry the same file.', 409);
+  return { document: done.document, state: done.state, revision: done.revision };
+}
+
 export async function readEvidenceFile(document: Evidence, accountId: string | null, caseId: string, signal?: AbortSignal): Promise<File> {
   if (signal?.aborted) throw new DOMException('Canceled', 'AbortError');
   if (document.sample) return new File([document.excerpt], document.name.replace(/\.[^.]+$/, '') + '.txt', { type: 'text/plain' });
@@ -60,7 +103,7 @@ export async function readEvidenceFile(document: Evidence, accountId: string | n
     throw new EvidenceRequestError(message, response.status);
   }
   const blob = await response.blob();
-  if (blob.size > 20 * 1024 * 1024 || blob.size !== document.bytes) throw new Error('The saved file size did not match its record. Please try again.');
+  if (blob.size > 100 * 1024 * 1024 || blob.size !== document.bytes) throw new Error('The saved file size did not match its record. Please try again.');
   return new File([blob], document.name, { type: 'application/octet-stream' });
 }
 
