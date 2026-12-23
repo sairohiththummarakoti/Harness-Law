@@ -21,6 +21,8 @@ ties go to lower noise, then to alpha closest to 0.8.
 
   python eval/calibrate.py
   python eval/calibrate.py --live --rerank-model amazon.rerank-v1:0 --rerank-region us-west-2
+  python eval/calibrate.py --live --rerank-model none      tau for today's setting (re-ranker off): Titan only,
+                                                           nothing leaves us-east-2; alpha has no effect
 """
 import argparse
 import json
@@ -36,6 +38,7 @@ import context_manager  # noqa: E402
 import scenario_router  # noqa: E402
 
 TAUS = [round(0.05 * i, 2) for i in range(11)]
+COSINE_TAUS = [round(0.50 + 0.01 * i, 2) for i in range(31)]     # (1 + cos) / 2 rarely falls below 0.5
 
 
 def load_cases(sample_path, golden_path):
@@ -88,7 +91,7 @@ def dry_scores(cases):
 
 def live_scores(cases, model, region):
     import rag_store
-    reranker = context_manager.bedrock_reranker(model, region)
+    reranker = None if model == "none" else context_manager.bedrock_reranker(model, region)
     for c in cases:
         q = rag_store.embed(c["question"])
         texts = [x["text"] for x in c["chunks"]]
@@ -96,9 +99,13 @@ def live_scores(cases, model, region):
         for x, v in zip(c["chunks"], vecs):
             cos = sum(a * b for a, b in zip(q, v))               # both normalized
             x["cos"] = (1 + cos) / 2                              # the S3 Vectors score
-        rs = reranker(c["question"], [t[:context_manager.RERANK_TEXT_CHARS] for t in texts]) if texts else []
-        for x, r in zip(c["chunks"], rs):
-            x["r"] = r
+        if reranker is None:                                      # re-ranker off in production: r = cos
+            for x in c["chunks"]:
+                x["r"] = x["cos"]
+        else:
+            rs = reranker(c["question"], [t[:context_manager.RERANK_TEXT_CHARS] for t in texts]) if texts else []
+            for x, r in zip(c["chunks"], rs):
+                x["r"] = r
         print(f"  scored {c['id']}: {len(texts)} chunks", file=sys.stderr)
 
 
@@ -156,7 +163,7 @@ def main(argv=None):
     p.add_argument("--alphas", default="0.6,0.7,0.8,0.9")
     p.add_argument("--min-recall", type=float, default=0.95)
     p.add_argument("--live", action="store_true", help="real Titan + re-ranker scores (fictional texts only)")
-    p.add_argument("--rerank-model", default="amazon.rerank-v1:0")
+    p.add_argument("--rerank-model", default="amazon.rerank-v1:0", help='"none" = re-ranker off (final = cosine)')
     p.add_argument("--rerank-region", default="us-west-2")
     p.add_argument("--out", help="write every grid row to this JSON file")
     a = p.parse_args(argv)
@@ -168,7 +175,10 @@ def main(argv=None):
         live_scores(cases, a.rerank_model, a.rerank_region)
     else:
         dry_scores(cases)
-    rows = grid(cases, [float(x) for x in a.alphas.split(",")])
+    if a.live and a.rerank_model == "none":
+        rows = grid(cases, [0.8], COSINE_TAUS)                    # final = cosine, so alpha has no effect
+    else:
+        rows = grid(cases, [float(x) for x in a.alphas.split(",")])
 
     print(f"\n{'alpha':>6}{'tau':>6}{'recall':>8}{'junk':>6}{'noise/q':>9}")
     for r in rows:
@@ -182,7 +192,9 @@ def main(argv=None):
         return 1
     print(f"\nchosen: alpha = {best['alpha']}, tau = {best['tau']}  "
           f"(recall {best['recall']:.2f}, junk {best['junk']}, off-topic kept per question {best['noise']:.2f})")
-    if a.live:
+    if a.live and a.rerank_model == "none":
+        print(f"set on rag-ask (re-ranker off): ASK_TAU={best['tau']}")
+    elif a.live:
         print(f"set on rag-ask: RERANK_MODEL={a.rerank_model} RERANK_REGION={a.rerank_region} "
               f"RERANK_ALPHA={best['alpha']} ASK_TAU={best['tau']}")
     return 0

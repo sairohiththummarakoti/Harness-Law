@@ -102,7 +102,7 @@ def parse_request(event):
     actor = event.get("actor") if isinstance(event.get("actor"), dict) else {}
     role = actor.get("role") if actor.get("role") in ROLES else "unknown"
     actor_id = actor.get("id") if isinstance(actor.get("id"), str) and HEX64.match(actor["id"]) else ""
-    if user_ids is None and role not in {"admin", "owner", "unknown"}:
+    if user_ids is None and role not in {"admin", "owner"}:      # a request with no valid role never sees everyone
         raise BadRequest("Only administrators can search every user.")
 
     scenario = event.get("scenario")

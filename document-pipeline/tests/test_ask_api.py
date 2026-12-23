@@ -64,6 +64,16 @@ def test_admin_can_search_everyone_but_others_cannot(searched):
     assert out == {"ok": False, "error": "bad_request", "message": "Only administrators can search every user."}
 
 
+@pytest.mark.parametrize("actor", [None, {}, {"role": "superuser"}, {"id": ALICE}])
+def test_all_users_scope_needs_an_admin_or_owner_role(searched, actor):
+    event = {"question": "q", "scope": {"all": True}}
+    if actor is not None:
+        event["actor"] = actor
+    out = ask_api.handler(event, None)
+    assert out == {"ok": False, "error": "bad_request", "message": "Only administrators can search every user."}
+    assert ask_api.handler({"question": "q", "scope": {"all": True}, "actor": {"role": "owner"}}, None)["ok"]
+
+
 @pytest.mark.parametrize("event", [
     {"question": "", "scope": {"user_ids": [ALICE]}},
     {"question": "q"},                                            # no scope = no access
